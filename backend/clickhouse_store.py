@@ -28,13 +28,17 @@ from backend.config import (
 def get_client():
     import clickhouse_connect
 
-    client = clickhouse_connect.get_client(
+    bootstrap = clickhouse_connect.get_client(
         host=CLICKHOUSE_HOST,
         port=CLICKHOUSE_PORT,
         username=CLICKHOUSE_USER,
         password=CLICKHOUSE_PASSWORD,
     )
-    client.command(f"CREATE DATABASE IF NOT EXISTS {CLICKHOUSE_DB}")
+    try:
+        bootstrap.command(f"CREATE DATABASE IF NOT EXISTS `{CLICKHOUSE_DB}`")
+    finally:
+        bootstrap.close()
+
     return clickhouse_connect.get_client(
         host=CLICKHOUSE_HOST,
         port=CLICKHOUSE_PORT,
@@ -51,7 +55,7 @@ def ensure_schema(client) -> None:
             version_tag String,
             tx_id Int64,
             user_id Int32,
-            card_index Int8,
+            card_index Int16,
             ts_str String,
             month String,
             amount_rub Float64,
@@ -85,7 +89,7 @@ def ingest_transactions_csv(
 ) -> int:
     """Stream transactions.csv into ClickHouse in 250k-row chunks (O(1) RAM)."""
     ensure_schema(client)
-    if replace_existing:
+    if replace_existing and has_version_data(client, version_tag):
         client.command(
             "ALTER TABLE transactions DELETE WHERE version_tag = {vt:String} SETTINGS mutations_sync = 1",
             parameters={"vt": version_tag},
@@ -101,12 +105,12 @@ def ingest_transactions_csv(
             "version_tag": version_tag,
             "tx_id": chunk["tx_id"].astype("int64"),
             "user_id": chunk["user_id"].astype("int32"),
-            "card_index": chunk["card_index"].astype("int8"),
+            "card_index": chunk["card_index"].astype("int16"),
             "ts_str": chunk["ts"].astype(str),
             "month": chunk["ts"].astype(str).str.slice(0, 7),
             "amount_rub": chunk["amount_rub"].astype("float64"),
             "cashback_rub": chunk["cashback_rub"].astype("float64"),
-            "channel": chunk["channel"].astype(str),
+            "channel": chunk["channel"].fillna("").astype(str),
             "mcc": chunk["mcc"].astype("int32"),
             "category_id": chunk["category_id"].astype("int16"),
             "has_error": chunk["error"].notna().astype("uint8"),
@@ -130,7 +134,6 @@ def query_monthly_aggregates(client, version_tags: list[str]) -> pd.DataFrame:
     if not version_tags:
         raise ValueError("version_tags must be non-empty")
 
-    # Parameterized Array(String) prevents SQL injection
     sql = """
         SELECT
             user_id,

@@ -3,17 +3,17 @@ import IconButton from '@mui/material/IconButton';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
-import { Bell, Moon, Sun } from 'lucide-react';
+import { Bell, Database, Moon, Sun } from 'lucide-react';
 import bankLogo from '../assets/t-bank-logo.svg';
 import bankLogoDark from '../assets/t-bank-logo-dark.svg';
 import { pageHref, pageIds, pages, type Page } from '../features/navigation';
 import type { ThemeMode } from '../state/workspace';
 
-function Sidebar({ page }: { page: Page }) {
+function Sidebar({ page, onOpenDataset }: { page: Page; onOpenDataset: () => void }) {
   return (
     <aside className="dashboard-rail">
       <nav className="dashboard-nav" aria-label="Разделы дашборда">
-        {pageIds.map((id) => {
+        {pageIds.filter((id) => id !== 'validation').map((id) => {
           const { icon: Icon, label } = pages[id];
           return (
             <Tooltip key={id} title={label} placement="right" disableInteractive>
@@ -25,6 +25,18 @@ function Sidebar({ page }: { page: Page }) {
           );
         })}
       </nav>
+      <div className="rail-bottom">
+        <Tooltip title="Изменить датасет и переобучить модель" placement="right" disableInteractive>
+          <IconButton
+            className="rail-item rail-dataset-btn"
+            aria-label="Изменить датасет"
+            data-ui={`${page}-open-dataset`}
+            onClick={onOpenDataset}
+          >
+            <Database size={21} />
+          </IconButton>
+        </Tooltip>
+      </div>
     </aside>
   );
 }
@@ -33,11 +45,12 @@ interface ShellProps {
   page: Page;
   mode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
+  onOpenDataset: () => void;
   toolbar?: ReactNode;
   children: ReactNode;
 }
 
-export function DashboardShell({ page, mode, onThemeChange, toolbar, children }: ShellProps) {
+export function DashboardShell({ page, mode, onThemeChange, onOpenDataset, toolbar, children }: ShellProps) {
   return (
     <div className="dashboard-shell" data-screen={page}>
       <a className="skip-link" href="#dashboard-main" onClick={(event) => {
@@ -58,7 +71,7 @@ export function DashboardShell({ page, mode, onThemeChange, toolbar, children }:
           <span className="header-decoration avatar" aria-hidden="true">АК</span>
         </div>
       </header>
-      <Sidebar page={page} />
+      <Sidebar page={page} onOpenDataset={onOpenDataset} />
       <main className="dashboard-main" id="dashboard-main" tabIndex={-1}>
         <div className="workspace-heading">
           <h1 className="min-w-0">{pages[page].title}</h1>

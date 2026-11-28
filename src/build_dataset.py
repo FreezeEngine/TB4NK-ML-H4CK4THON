@@ -181,7 +181,9 @@ def build_monthly_panel(
     """
     tx = tx.merge(cards[["user_id", "card_index", "card_type"]], on=["user_id", "card_index"], how="left")
     tx["month"] = tx["ts"].str.slice(0, 7)
-    tx["month_index"] = tx["month"].map(MONTH_TO_IDX).astype("int8")
+    tx["month_index"] = tx["month"].map(MONTH_TO_IDX)
+    tx = tx[tx["month_index"].notna()].copy()
+    tx["month_index"] = tx["month_index"].astype("int8")
     tx["is_pos"] = tx["amount_rub"] > 0
     tx["is_neg"] = tx["amount_rub"] < 0
     tx["is_zero"] = tx["amount_rub"] == 0
@@ -305,9 +307,12 @@ def build_monthly_panel(
     ).astype("float32")
     panel.drop(columns=["online_amt", "credit_amt"], inplace=True)
 
-    # Merge offers_log
+    # Merge offers_log (filter to modeled window & deduplicate after append)
     off = offers.copy()
-    off["month_index"] = off["month"].map(MONTH_TO_IDX).astype("int8")
+    off["month_index"] = off["month"].map(MONTH_TO_IDX)
+    off = off[off["month_index"].notna()].copy()
+    off["month_index"] = off["month_index"].astype("int8")
+    off = off.drop_duplicates(subset=["user_id", "month_index", "category_id"], keep="last")
     um_off_cnt = (
         off.groupby(["user_id", "month_index"])["category_id"]
         .count()
@@ -444,7 +449,10 @@ def build_monthly_panel_from_preagg(
     panel.drop(columns=["online_amt", "credit_amt"], inplace=True)
 
     off = offers.copy()
-    off["month_index"] = off["month"].map(MONTH_TO_IDX).astype("int8")
+    off["month_index"] = off["month"].map(MONTH_TO_IDX)
+    off = off[off["month_index"].notna()].copy()
+    off["month_index"] = off["month_index"].astype("int8")
+    off = off.drop_duplicates(subset=["user_id", "month_index", "category_id"], keep="last")
     um_off_cnt = (
         off.groupby(["user_id", "month_index"])["category_id"]
         .count()
@@ -769,11 +777,20 @@ def main(preaggregated_tx: pd.DataFrame | None = None) -> None:
         panel, um_all, u24 = build_monthly_panel_from_preagg(
             preaggregated_tx, cards_raw, offers_raw, all_user_ids, eligible_cat_ids
         )
+        valid_months = set(ALL_MONTHS)
         t0_ref = preaggregated_tx[
-            (preaggregated_tx["month"] < "2025-01") & (preaggregated_tx["category_id"].isin(eligible_cat_ids))
+            (preaggregated_tx["month"] < "2025-01")
+            & (preaggregated_tx["month"].isin(valid_months))
+            & (preaggregated_tx["user_id"].isin(all_user_ids))
+            & (preaggregated_tx["category_id"].isin(eligible_cat_ids))
         ]
         s0_ref_sum = float(t0_ref["pos_amt"].sum() / 12.0)
-        cb_ref = float(preaggregated_tx["cashback_rub"].sum())
+        cb_ref_df = preaggregated_tx[
+            (preaggregated_tx["month"].isin(valid_months))
+            & (preaggregated_tx["user_id"].isin(all_user_ids))
+            & (preaggregated_tx["category_id"].isin(eligible_cat_ids))
+        ]
+        cb_ref = float(cb_ref_df["cashback_rub"].sum())
     else:
         tx = pd.read_csv(
             RAW_DIR / "transactions.csv",
@@ -798,9 +815,22 @@ def main(preaggregated_tx: pd.DataFrame | None = None) -> None:
         print(f"Loaded: users={len(users_raw)}, cards={len(cards_raw)}, offers={len(offers_raw)}, tx={len(tx):,}")
         print("Building lossless monthly panel...")
         panel, um_all, u24 = build_monthly_panel(tx, cards_raw, offers_raw, all_user_ids, eligible_cat_ids)
-        t0_ref = tx[(tx["ts"] < "2025-01-01") & (tx["amount_rub"] > 0) & (tx["category_id"].isin(eligible_cat_ids))]
+        tx_mo = tx["ts"].str.slice(0, 7)
+        valid_months = set(ALL_MONTHS)
+        t0_ref = tx[
+            (tx["ts"] < "2025-01-01")
+            & (tx_mo.isin(valid_months))
+            & (tx["amount_rub"] > 0)
+            & (tx["user_id"].isin(all_user_ids))
+            & (tx["category_id"].isin(eligible_cat_ids))
+        ]
         s0_ref_sum = float(t0_ref["amount_rub"].sum() / 12.0)
-        cb_ref = float(tx["cashback_rub"].sum())
+        cb_ref_df = tx[
+            (tx_mo.isin(valid_months))
+            & (tx["user_id"].isin(all_user_ids))
+            & (tx["category_id"].isin(eligible_cat_ids))
+        ]
+        cb_ref = float(cb_ref_df["cashback_rub"].sum())
 
     # Enrich users with 2024 organic behavioral aggregates (ZERO 2025 leakage!)
     users_static_enriched = users_clean.merge(u24, on="user_id", how="left")

@@ -1,16 +1,17 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConfigProvider, theme as antTheme } from 'antd';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import { DashboardShell } from './components/DashboardShell';
 import { DashboardToolbar } from './components/DashboardToolbar';
+import { DatasetManagerModal } from './components/DatasetManagerModal';
 import { BudgetView, PortfolioMetrics, PortfolioOverview } from './components/PortfolioOverview';
 import { OffersTab } from './components/OffersTab';
 import { SegmentsTab } from './components/SegmentsTab';
 import { RatesTab } from './components/RatesTab';
 import { ValidationTab } from './components/ValidationTab';
-import { setTheme, themeStorageKey, useWorkspace, useWorkspaceDispatch } from './state/workspace';
+import { setFilter, setTheme, themeStorageKey, useWorkspace, useWorkspaceDispatch } from './state/workspace';
 import { usePage, type Page } from './features/navigation';
 import { useDashboard } from './features/useDashboard';
 import { comparableTurnoverCurve, filterPortfolio, summarizePortfolio } from './features/portfolio';
@@ -35,6 +36,7 @@ function DashboardView({ data, page }: { data: DashboardData; page: Page }) {
 
 export function App() {
   const { state, retry } = useDashboard();
+  const [datasetOpen, setDatasetOpen] = useState(false);
   const page = usePage();
   const mode = useWorkspace((value) => value.mode);
   const dispatch = useWorkspaceDispatch();
@@ -48,6 +50,11 @@ export function App() {
     try { localStorage.setItem(themeStorageKey, mode); } catch { /* Theme remains available for this session. */ }
   }, [mode]);
   useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, [page]);
+  const handleDatasetUpdated = useCallback(() => {
+    dispatch(setFilter({ key: 'segments', selection: null }));
+    dispatch(setFilter({ key: 'categories', selection: null }));
+    retry();
+  }, [dispatch, retry]);
 
   return (
     <ThemeProvider theme={mui}>
@@ -57,11 +64,17 @@ export function App() {
         components: { Checkbox: { colorWhite: mode === 'dark' ? '#101010' : '#ffffff' } },
       }}>
         <DashboardShell page={page} mode={mode} onThemeChange={(value) => dispatch(setTheme(value))}
+          onOpenDataset={() => setDatasetOpen(true)}
           toolbar={state.status === 'ready' && <DashboardToolbar data={state.data} page={page} />}>
           {state.status === 'ready' && <DashboardView data={state.data} page={page} />}
           {state.status === 'loading' && <div className="workspace-status" role="status"><CircularProgress size={24} />Загрузка аналитики…</div>}
           {state.status === 'error' && <div className="workspace-status" role="alert">Не удалось загрузить данные модели.<Button variant="outlined" onClick={retry}>Повторить</Button></div>}
         </DashboardShell>
+        <DatasetManagerModal
+          open={datasetOpen}
+          onClose={() => setDatasetOpen(false)}
+          onDatasetUpdated={handleDatasetUpdated}
+        />
       </ConfigProvider>
     </ThemeProvider>
   );
