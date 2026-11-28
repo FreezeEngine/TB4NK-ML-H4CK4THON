@@ -1,0 +1,61 @@
+|--- is_salary_client <= 0.50
+|   |--- sh_auto_taxi <= 0.37
+|   |   |--- sh_travel <= 0.15
+|   |   |   |--- sh_dining <= 0.24
+|   |   |   |   |--- pred_elast_2pct <= 0.84
+|   |   |   |   |   |--- class: 9
+|   |   |   |   |--- pred_elast_2pct >  0.84
+|   |   |   |   |   |--- class: 5
+|   |   |   |--- sh_dining >  0.24
+|   |   |   |   |--- class: 2
+|   |   |--- sh_travel >  0.15
+|   |   |   |--- pred_elast_2pct <= 0.92
+|   |   |   |   |--- log_tot_spend_24 <= 13.17
+|   |   |   |   |   |--- class: 9
+|   |   |   |   |--- log_tot_spend_24 >  13.17
+|   |   |   |   |   |--- class: 10
+|   |   |   |--- pred_elast_2pct >  0.92
+|   |   |   |   |--- log_income <= 13.56
+|   |   |   |   |   |--- class: 6
+|   |   |   |   |--- log_income >  13.56
+|   |   |   |   |   |--- class: 5
+|   |--- sh_auto_taxi >  0.37
+|   |   |--- sh_auto_taxi <= 0.42
+|   |   |   |--- class: 4
+|   |   |--- sh_auto_taxi >  0.42
+|   |   |   |--- pred_elast_2pct <= 1.01
+|   |   |   |   |--- class: 4
+|   |   |   |--- pred_elast_2pct >  1.01
+|   |   |   |   |--- class: 4
+|--- is_salary_client >  0.50
+|   |--- pred_elast_2pct <= 0.71
+|   |   |--- log_income <= 13.63
+|   |   |   |--- sh_dining <= 0.13
+|   |   |   |   |--- sh_groceries <= 0.22
+|   |   |   |   |   |--- class: 7
+|   |   |   |   |--- sh_groceries >  0.22
+|   |   |   |   |   |--- class: 7
+|   |   |   |--- sh_dining >  0.13
+|   |   |   |   |--- class: 2
+|   |   |--- log_income >  13.63
+|   |   |   |--- pred_elast_2pct <= 0.58
+|   |   |   |   |--- sh_travel <= 0.12
+|   |   |   |   |   |--- class: 3
+|   |   |   |   |--- sh_travel >  0.12
+|   |   |   |   |   |--- class: 3
+|   |   |   |--- pred_elast_2pct >  0.58
+|   |   |   |   |--- sh_groceries <= 0.24
+|   |   |   |   |   |--- class: 10
+|   |   |   |   |--- sh_groceries >  0.24
+|   |   |   |   |   |--- class: 3
+|   |--- pred_elast_2pct >  0.71
+|   |   |--- sh_auto_taxi <= 0.42
+|   |   |   |--- sh_dining <= 0.22
+|   |   |   |   |--- log_income <= 14.20
+|   |   |   |   |   |--- class: 8
+|   |   |   |   |--- log_income >  14.20
+|   |   |   |   |   |--- class: 10
+|   |   |   |--- sh_dining >  0.22
+|   |   |   |   |--- class: 2
+|   |   |--- sh_auto_taxi >  0.42
+|   |   |   |--- class: 4
