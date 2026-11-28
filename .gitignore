@@ -1,17 +1,35 @@
-# Large raw data (>100 MB GitHub limit)
+# Large raw data (>100 MB GitHub limit) & runtime versioned storage
 hackathon_cashback/transactions.csv
 storage/
 
-# Training logs & Python caches
+# Training logs, temp & Python caches
 catboost_info/
 __pycache__/
 *.py[cod]
+*$py.class
 .ipynb_checkpoints/
+.pytest_cache/
+*.tmp
+*.lock
+*.log
+*.bak
+
+# Virtual environments
+.venv/
+venv/
+env/
 
 # Frontend builds & deps
 dashboard-web/node_modules/
 dashboard-web/dist/
 
-# Secrets
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets (keep .env.example allowed)
 .env
 .env.*
+!.env.example

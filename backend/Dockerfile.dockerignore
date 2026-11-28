@@ -1,0 +1,12 @@
+# Dockerfile-specific ignore for backend-api & ml-worker builds.
+# Overrides root .dockerignore (which is scoped to dashboard-web / CapRover)
+# so `docker compose build` includes only `backend/` and `src/` without heavy data.
+**
+!backend/
+!backend/**
+!src/
+!src/**
+**/__pycache__/
+**/*.py[cod]
+**/*.tmp
+**/*.lock
