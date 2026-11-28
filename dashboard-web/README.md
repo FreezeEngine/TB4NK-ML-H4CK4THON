@@ -45,6 +45,6 @@ Node.js 22+. Из `dashboard-web`: `npm ci`, `npm test`, `npm run build`. Для
 
 ### Деплой на s0
 
-Приложение `tb4nk-cashback-dashboard` собирается CapRover из ветки `ui/cashback-dashboard` по корневому `captain-definition`. Контекст сборки — корень репозитория; в образ попадает только фронтенд со статическим JSON, без обучения моделей и исходных файлов данных. Nginx слушает порт 80 внутри контейнера; переменные окружения фронтенду не нужны.
+Приложение `tb4nk-cashback-dashboard` собирается CapRover при пуше в `main` по корневому `captain-definition`. Контекст сборки — корень репозитория; в образ попадает только фронтенд со статическим JSON, без обучения моделей и исходных файлов данных. Nginx слушает порт 80 внутри контейнера; переменные окружения фронтенду не нужны.
 
-Локальная проверка образа из корня: `docker build -f dashboard-web/Dockerfile -t tb4nk-cashback-dashboard .`. На s0 используйте HTTPS и настройте HTTP Basic Auth в CapRover до первого деплоя: дашборд загружает индивидуальные строки из закрытого репозитория для фильтрации и экспорта CSV.
+Локальная проверка образа из корня: `docker build -f dashboard-web/Dockerfile -t tb4nk-cashback-dashboard .`. [Демо хакатона](https://tb4nk-cashback-dashboard.s0.cc-data.ru/) работает по HTTPS без авторизации и использует только синтетические данные.
