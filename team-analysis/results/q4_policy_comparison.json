@@ -1,0 +1,20 @@
+{
+  "peer": {
+    "users": 1352,
+    "rows": 4056,
+    "nominal_rub": 228051.75,
+    "margin_rub": 397028.32,
+    "payout_rub": 436605.66,
+    "slide_rub": 91404.36,
+    "bank_rub": -39577.34
+  },
+  "beauty": {
+    "users": 1126,
+    "rows": 1126,
+    "nominal_rub": 18472.57,
+    "margin_rub": 40393.47,
+    "payout_rub": 37955.57,
+    "slide_rub": 13824.57,
+    "bank_rub": 2437.91
+  }
+}
