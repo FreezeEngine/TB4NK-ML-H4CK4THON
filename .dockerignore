@@ -1,0 +1,16 @@
+**
+!captain-definition
+!dashboard-web/
+dashboard-web/*
+!dashboard-web/Dockerfile
+!dashboard-web/nginx.conf
+!dashboard-web/package.json
+!dashboard-web/package-lock.json
+!dashboard-web/index.html
+!dashboard-web/tsconfig.json
+!dashboard-web/vite.config.ts
+!dashboard-web/src/
+!dashboard-web/src/**
+!dashboard-web/public/
+!dashboard-web/public/data/
+!dashboard-web/public/data/dashboard_data.json

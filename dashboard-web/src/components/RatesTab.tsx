@@ -13,7 +13,8 @@ import {
   YAxis,
 } from 'recharts';
 import { SegmentCategoryRate } from '../types/dashboard';
-import { formatRub } from '../utils/format';
+import { AnalyticTable } from './AnalyticTable';
+import { formatPct, formatRub } from '../utils/format';
 
 interface RatesTabProps {
   filteredRates: SegmentCategoryRate[];
@@ -63,7 +64,7 @@ export const RatesTab: React.FC<RatesTabProps> = ({ filteredRates }) => {
       <div className="panel-grid-2">
         <div className="panel">
           <h3 className="panel-title">Кривая реакции на ставку (Dose-Response)</h3>
-          <p className="panel-desc">Средний прогнозный прирост трат (%) по выбранным сегментам и категориям — насыщение после 5%</p>
+          <p className="panel-desc">Средний прогнозный прирост трат (%) по выбранным сегментам и категориям. У разных ставок набор допустимых пар может отличаться.</p>
           <div style={{ width: '100%', height: 340 }}>
             <ResponsiveContainer>
               <LineChart data={byRate} margin={{ top: 12, right: 20, left: 10, bottom: 8 }}>
@@ -86,7 +87,7 @@ export const RatesTab: React.FC<RatesTabProps> = ({ filteredRates }) => {
 
         <div className="panel">
           <h3 className="panel-title">Score vs Прямой P&amp;L по ставкам (1% – 10%)</h3>
-          <p className="panel-desc">Ставки 5%, 7% и 10% уводят банк в глубокий минус из-за стоимости кэшбэка</p>
+          <p className="panel-desc">Сумма прогнозов по допустимым парам «сегмент × категория» для каждой ставки.</p>
           <div style={{ width: '100%', height: 340 }}>
             <ResponsiveContainer>
               <BarChart data={byRate} margin={{ top: 12, right: 20, left: 10, bottom: 8 }}>
@@ -106,30 +107,13 @@ export const RatesTab: React.FC<RatesTabProps> = ({ filteredRates }) => {
 
       <div className="panel">
         <h3 className="panel-title">Сводка экономики по ставкам для текущего фильтра</h3>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Ставка</th>
-                <th className="num">Ср. прирост оборота</th>
-                <th className="num">Прогноз выплат КБ</th>
-                <th className="num">Прогнозный Score (70% КБ)</th>
-                <th className="num">Прямой P&amp;L (100% КБ)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {byRate.map((r) => (
-                <tr key={r.rate}>
-                  <td><span className="badge-rate">{r.rateLabel}</span></td>
-                  <td className="num">+{r.meanUplift.toFixed(1)}%</td>
-                  <td className="num">{formatRub(r.cb)}</td>
-                  <td className={`num ${r.score >= 0 ? 'val-pos' : 'val-neg'}`}>{formatRub(r.score, true)}</td>
-                  <td className={`num ${r.directPnl >= 0 ? 'val-pos' : 'val-neg'}`}>{formatRub(r.directPnl, true)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AnalyticTable label="Сводка экономики по ставкам" rows={byRate} rowKey={(row) => row.rate} columns={[
+          { label: 'Ставка', render: (row) => <span className="badge-rate">{row.rateLabel}</span> },
+          { label: 'Средний прирост оборота', numeric: true, render: (row) => formatPct(row.meanUplift) },
+          { label: 'Прогноз выплат', numeric: true, render: (row) => formatRub(row.cb) },
+          { label: 'Конкурсный Score', numeric: true, render: (row) => <span className={row.score >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.score, true)}</span> },
+          { label: 'Прямой финрез', numeric: true, render: (row) => <span className={row.directPnl >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.directPnl, true)}</span> },
+        ]} />
       </div>
     </div>
   );

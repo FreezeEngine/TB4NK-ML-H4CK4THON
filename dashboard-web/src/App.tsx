@@ -1,141 +1,68 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart3, FlaskConical, Layers, TrendingUp } from 'lucide-react';
-import { DashboardData } from './types/dashboard';
-import { FilterSidebar } from './components/FilterSidebar';
-import { KpiGrid } from './components/KpiGrid';
+import { useEffect, useMemo } from 'react';
+import { ConfigProvider, theme as antTheme } from 'antd';
+import { createTheme, ThemeProvider } from '@mui/material/styles';
+import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
+import { DashboardShell } from './components/DashboardShell';
+import { DashboardToolbar } from './components/DashboardToolbar';
+import { BudgetView, PortfolioMetrics, PortfolioOverview } from './components/PortfolioOverview';
 import { OffersTab } from './components/OffersTab';
 import { SegmentsTab } from './components/SegmentsTab';
 import { RatesTab } from './components/RatesTab';
 import { ValidationTab } from './components/ValidationTab';
+import { setTheme, themeStorageKey, useWorkspace, useWorkspaceDispatch } from './state/workspace';
+import { usePage, type Page } from './features/navigation';
+import { useDashboard } from './features/useDashboard';
+import { comparableTurnoverCurve, filterPortfolio, summarizePortfolio } from './features/portfolio';
+import type { DashboardData } from './types/dashboard';
 
-type TabKey = 'offers' | 'segments' | 'rates' | 'validation';
+function DashboardView({ data, page }: { data: DashboardData; page: Page }) {
+  const segments = useWorkspace((state) => state.segments);
+  const categories = useWorkspace((state) => state.categories);
+  const filtered = useMemo(() => filterPortfolio(data, segments, categories), [data, segments, categories]);
+  const summary = useMemo(() => summarizePortfolio(filtered.offers, filtered.segments), [filtered]);
+  const curve = useMemo(() => comparableTurnoverCurve(filtered.offers, filtered.rates), [filtered]);
+  switch (page) {
+    case 'overview': return <PortfolioOverview summary={summary} limit={data.budget_limit_rub} curve={curve} />;
+    case 'budget': return <BudgetView summary={summary} limit={data.budget_limit_rub} />;
+    case 'offers': return <div className="view-stack"><PortfolioMetrics summary={summary} /><OffersTab filteredOffers={filtered.offers} filteredSegments={filtered.segments} /></div>;
+    case 'segments': return <SegmentsTab filteredSegments={filtered.segments} filteredUsers={filtered.users} />;
+    case 'rates': return <RatesTab filteredRates={filtered.rates} />;
+    case 'validation': return <div className="view-stack"><p className="muted methodology">Валидация за июль–сентябрь 2025 показана для всех данных, независимо от фильтров квартала.</p><ValidationTab policyComparison={data.policy_val_comparison} kSweep={data.k_sweep}
+      stackingWeights={data.stacking_weights} featureImportance={data.feature_importance} /></div>;
+  }
+}
 
-export const App: React.FC = () => {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabKey>('offers');
-  const [selectedSegmentIds, setSelectedSegmentIds] = useState<number[]>([]);
-  const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
+export function App() {
+  const { state, retry } = useDashboard();
+  const page = usePage();
+  const mode = useWorkspace((value) => value.mode);
+  const dispatch = useWorkspaceDispatch();
+  const mui = useMemo(() => createTheme({
+    palette: { mode, primary: { main: mode === 'dark' ? '#ffe32b' : '#795800', contrastText: mode === 'dark' ? '#101010' : '#fff' } },
+    typography: { fontFamily: 'Onest Variable, sans-serif', button: { textTransform: 'none', fontWeight: 500 } },
+  }), [mode]);
 
   useEffect(() => {
-    fetch('/data/dashboard_data.json')
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<DashboardData>;
-      })
-      .then((json) => {
-        setData(json);
-        setSelectedSegmentIds(json.segments.map((s) => s.segment_id));
-        setSelectedCategoryIds(json.categories.map((c) => c.category_id));
-      })
-      .catch((err: Error) => setError(err.message));
-  }, []);
-
-  const filteredOffers = useMemo(() => {
-    if (!data) return [];
-    const segSet = new Set(selectedSegmentIds);
-    const catSet = new Set(selectedCategoryIds);
-    return data.offers.filter((o) => segSet.has(o.segment_id) && catSet.has(o.category_id));
-  }, [data, selectedSegmentIds, selectedCategoryIds]);
-
-  const filteredSegments = useMemo(() => {
-    if (!data) return [];
-    const segSet = new Set(selectedSegmentIds);
-    return data.segments.filter((s) => segSet.has(s.segment_id));
-  }, [data, selectedSegmentIds]);
-
-  const filteredRates = useMemo(() => {
-    if (!data) return [];
-    const segSet = new Set(selectedSegmentIds);
-    const catSet = new Set(selectedCategoryIds);
-    return data.rates.filter((r) => segSet.has(r.segment_id) && catSet.has(r.category_id));
-  }, [data, selectedSegmentIds, selectedCategoryIds]);
-
-  if (error) {
-    return <div className="empty-state">Ошибка загрузки данных дашборда: {error}</div>;
-  }
-
-  if (!data) {
-    return <div className="empty-state">Загрузка аналитического дашборда...</div>;
-  }
+    document.documentElement.dataset.theme = mode;
+    try { localStorage.setItem(themeStorageKey, mode); } catch { /* Theme remains available for this session. */ }
+  }, [mode]);
+  useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, [page]);
 
   return (
-    <div className="app-shell">
-      <FilterSidebar
-        segments={data.segments}
-        categories={data.categories}
-        selectedSegmentIds={selectedSegmentIds}
-        selectedCategoryIds={selectedCategoryIds}
-        budgetLimitRub={data.budget_limit_rub}
-        onChangeSegments={setSelectedSegmentIds}
-        onChangeCategories={setSelectedCategoryIds}
-      />
-
-      <main className="main-area">
-        <header className="page-header">
-          <div>
-            <h1 className="page-title">Подбор персонального кэшбэка по сегментам</h1>
-            <p className="page-subtitle">
-              Стекинг моделей (GLM + LightGBM + CatBoost) → 11 гибридных сегментов → оптимизация бюджета 0.25% на октябрь–декабрь 2025
-            </p>
-          </div>
-        </header>
-
-        <KpiGrid
-          filteredOffers={filteredOffers}
-          filteredSegments={filteredSegments}
-          budgetLimitRub={data.budget_limit_rub}
-        />
-
-        <nav className="tab-bar" aria-label="Разделы дашборда">
-          <button
-            type="button"
-            className={`tab-btn ${activeTab === 'offers' ? 'active' : ''}`}
-            onClick={() => setActiveTab('offers')}
-          >
-            <BarChart3 size={16} />
-            Предложения и бюджет
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${activeTab === 'segments' ? 'active' : ''}`}
-            onClick={() => setActiveTab('segments')}
-          >
-            <Layers size={16} />
-            Портрет сегментов
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${activeTab === 'rates' ? 'active' : ''}`}
-            onClick={() => setActiveTab('rates')}
-          >
-            <TrendingUp size={16} />
-            Экономика ставок
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${activeTab === 'validation' ? 'active' : ''}`}
-            onClick={() => setActiveTab('validation')}
-          >
-            <FlaskConical size={16} />
-            Валидация ML
-          </button>
-        </nav>
-
-        {activeTab === 'offers' && (
-          <OffersTab filteredOffers={filteredOffers} filteredSegments={filteredSegments} />
-        )}
-        {activeTab === 'segments' && <SegmentsTab filteredSegments={filteredSegments} />}
-        {activeTab === 'rates' && <RatesTab filteredRates={filteredRates} />}
-        {activeTab === 'validation' && (
-          <ValidationTab
-            policyComparison={data.policy_val_comparison}
-            kSweep={data.k_sweep}
-            stackingWeights={data.stacking_weights}
-            featureImportance={data.feature_importance}
-          />
-        )}
-      </main>
-    </div>
+    <ThemeProvider theme={mui}>
+      <ConfigProvider theme={{
+        algorithm: mode === 'dark' ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
+        token: { colorPrimary: mode === 'dark' ? '#ffe32b' : '#795800', fontFamily: 'Onest Variable, sans-serif', borderRadius: 10 },
+        components: { Checkbox: { colorWhite: mode === 'dark' ? '#101010' : '#ffffff' } },
+      }}>
+        <DashboardShell page={page} mode={mode} onThemeChange={(value) => dispatch(setTheme(value))}
+          toolbar={state.status === 'ready' && <DashboardToolbar data={state.data} page={page} />}>
+          {state.status === 'ready' && <DashboardView data={state.data} page={page} />}
+          {state.status === 'loading' && <div className="workspace-status" role="status"><CircularProgress size={24} />Загрузка аналитики…</div>}
+          {state.status === 'error' && <div className="workspace-status" role="alert">Не удалось загрузить данные модели.<Button variant="outlined" onClick={retry}>Повторить</Button></div>}
+        </DashboardShell>
+      </ConfigProvider>
+    </ThemeProvider>
   );
-};
+}
