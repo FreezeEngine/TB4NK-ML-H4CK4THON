@@ -1,0 +1,90 @@
+name: tbank-retrain
+
+x-backend: &backend
+  image: tbank-retrain:${RETRAIN_RELEASE:?Set RETRAIN_RELEASE to the deployed Git SHA}
+  build:
+    context: ..
+    dockerfile: backend/Dockerfile
+  restart: unless-stopped
+  environment: &backend-env
+    RABBITMQ_URL: amqp://cashback:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672/%2F
+    CLICKHOUSE_HOST: clickhouse
+    CLICKHOUSE_USER: cashback
+    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
+    DASHBOARD_PUBLIC_JSON: /app/storage/active_dashboard.json
+    OMP_NUM_THREADS: "4"
+    OPENBLAS_NUM_THREADS: "4"
+  volumes:
+    - state:/app/storage
+    - ../hackathon_cashback:/app/hackathon_cashback:ro
+    - ${RETRAIN_TRANSACTIONS:?Set RETRAIN_TRANSACTIONS}:/app/hackathon_cashback/transactions.csv:ro
+    - ../outputs:/app/outputs:ro
+    - ../final_data:/app/final_data:ro
+    - ../submission.csv:/app/submission.csv:ro
+    - ../dashboard-web/public/data:/app/dashboard-web/public/data:ro
+  depends_on:
+    rabbitmq:
+      condition: service_healthy
+    clickhouse:
+      condition: service_healthy
+
+services:
+  backend-api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      RETRAIN_OPERATOR_TOKEN: ${RETRAIN_OPERATOR_TOKEN:?Set RETRAIN_OPERATOR_TOKEN}
+    networks:
+      default: {}
+      captain:
+        aliases: [backend-api]
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8000/api/health]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  ml-worker:
+    <<: *backend
+    command: [python, -m, backend.worker]
+
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    hostname: tbank-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: cashback
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: cashback
+      CLICKHOUSE_USER: cashback
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+    healthcheck:
+      test: [CMD, wget, -qO-, http://127.0.0.1:8123/ping]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+networks:
+  captain:
+    name: captain-overlay-network
+    external: true
+
+volumes:
+  state:
+  rabbitmq:
+  clickhouse:

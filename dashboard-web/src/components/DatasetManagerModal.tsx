@@ -14,6 +14,7 @@ import TextField from '@mui/material/TextField';
 import { Check, Download, History, RefreshCw, Upload, X } from 'lucide-react';
 import {
   activateVersion,
+  canDeliverOperatorToken,
   enqueueRetrain,
   fetchJob,
   fetchVersions,
@@ -106,11 +107,22 @@ export function DatasetManagerModal({ open, onClose, onDatasetUpdated }: Props) 
   const [trainMode, setTrainMode] = useState<TrainMode>('fast');
   const [comment, setComment] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  // Operator token lives only in this component's state (React memory): it is never
+  // persisted, so it disappears with the tab and is not replayed by a later visit.
+  const [operatorToken, setOperatorToken] = useState<string>('');
 
   const [busy, setBusy] = useState(false);
   const [activeJob, setActiveJob] = useState<RetrainJob | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const tokenTrimmed = operatorToken.trim();
+  const tokenCannotBeSent = tokenTrimmed.length > 0 && !canDeliverOperatorToken();
+  const tokenHelperText = tokenCannotBeSent
+    ? 'API открыт по другому адресу (VITE_API_URL), поэтому токен не отправляется. Изменяющие запросы будут отклонены.'
+    : tokenTrimmed
+      ? 'Токен хранится только в памяти вкладки и уходит лишь с POST-запросами на этот же домен.'
+      : 'Нужен, если на бэкенде задан RETRAIN_OPERATOR_TOKEN. Пустое поле — сервер без проверки токена.';
 
   const currentOpt = FILE_OPTIONS.find((item) => item.value === fileType) ?? FILE_OPTIONS[0];
 
@@ -201,6 +213,12 @@ export function DatasetManagerModal({ open, onClose, onDatasetUpdated }: Props) 
       setErrorMsg('Сначала выберите файл для загрузки.');
       return;
     }
+    if (tokenCannotBeSent) {
+      setErrorMsg(
+        'API находится на другом домене, поэтому токен оператора не будет отправлен. Переключите VITE_API_URL на адрес дашборда.'
+      );
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -214,8 +232,9 @@ export function DatasetManagerModal({ open, onClose, onDatasetUpdated }: Props) 
         mode: effectiveMode,
         baseVersionId,
         comment: comment.trim(),
+        operatorToken,
       });
-      const job = await enqueueRetrain(uploaded.version.version_id, trainMode);
+      const job = await enqueueRetrain(uploaded.version.version_id, trainMode, operatorToken);
       setActiveJob(job);
       setSelectedFile(null);
       setComment('');
@@ -227,11 +246,17 @@ export function DatasetManagerModal({ open, onClose, onDatasetUpdated }: Props) 
   }
 
   async function handleActivate(versionId: string) {
+    if (tokenCannotBeSent) {
+      setErrorMsg(
+        'API находится на другом домене, поэтому токен оператора не будет отправлен. Переключите VITE_API_URL на адрес дашборда.'
+      );
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      await activateVersion(versionId);
+      await activateVersion(versionId, operatorToken);
       setActiveVersionId(versionId);
       setSuccessMsg(`Активная версия переключена на ${versionId}.`);
       onDatasetUpdated();
@@ -274,6 +299,25 @@ export function DatasetManagerModal({ open, onClose, onDatasetUpdated }: Props) 
             label={`История версий (${versions.length})`}
           />
         </Tabs>
+
+        <div className="dataset-operator-token">
+          <TextField
+            fullWidth
+            type="password"
+            label="Пароль оператора"
+            placeholder="Токен доступа к изменяющим операциям"
+            name="operator-token"
+            value={operatorToken}
+            disabled={busy}
+            error={tokenCannotBeSent}
+            onChange={(e) => {
+              setOperatorToken(e.target.value);
+              setErrorMsg(null);
+            }}
+            helperText={tokenHelperText}
+            slotProps={{ htmlInput: { autoComplete: 'off', spellCheck: false } }}
+          />
+        </div>
 
         {errorMsg && <Alert severity="error" onClose={() => setErrorMsg(null)}>{errorMsg}</Alert>}
         {successMsg && <Alert severity="success" onClose={() => setSuccessMsg(null)}>{successMsg}</Alert>}

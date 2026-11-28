@@ -11,11 +11,24 @@ Endpoints:
   - POST /api/versions/{version_id}/activate   (switch active dashboard version)
   - GET  /api/versions/{version_id}/dashboard  (stream version's dashboard_data.json)
   - GET  /api/versions/{version_id}/submission (download version's submission.csv)
+  - GET  /api/dashboard                        (public: active version's dashboard_data.json)
+
+Access model:
+  * Read-only endpoints (GET/HEAD) are always anonymous, so the public dashboard works
+    without credentials.
+  * Every mutating /api/* request is rejected with HTTP 401 unless either the
+    RETRAIN_OPERATOR_TOKEN environment variable is unset (protection disabled -> unchanged
+    local Compose behaviour) or the request carries the exact token in the
+    `X-Operator-Token` header. The token is compared in constant time.
+    `OPERATOR_API_TOKEN` is accepted as an alias of the variable name.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
+import logging
+import os
 import shutil
 import uuid
 from contextlib import asynccontextmanager
@@ -25,7 +38,7 @@ from typing import Literal
 import pika
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from backend.config import (
@@ -54,8 +67,111 @@ from backend.storage import (
 from backend.validators import ALLOWED_FILE_TYPES, ValidationError, validate_uploaded_file
 
 
+logger = logging.getLogger("backend.main")
+
+OPERATOR_TOKEN_ENV = "RETRAIN_OPERATOR_TOKEN"
+# Deploy files have used both spellings; accept either so a renamed variable can never
+# silently leave the write API open. The canonical name wins when both are set.
+OPERATOR_TOKEN_ENV_ALIASES = ("OPERATOR_API_TOKEN",)
+OPERATOR_TOKEN_HEADER = "x-operator-token"
+MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+PROTECTED_PATH_PREFIX = "/api/"
+
+MISSING_TOKEN_DETAIL = (
+    "Требуется токен оператора: передайте его в заголовке X-Operator-Token "
+    "(поле «Пароль оператора» в окне «Управление датасетом»)."
+)
+INVALID_TOKEN_DETAIL = (
+    "Неверный токен оператора. Проверьте значение OPERATOR_API_TOKEN на бэкенде и повторите попытку."
+)
+
+
+def operator_token_from_env() -> str:
+    """Operator token configured on the server. Empty string means protection is disabled."""
+    for name in (OPERATOR_TOKEN_ENV, *OPERATOR_TOKEN_ENV_ALIASES):
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def tokens_equal(provided: str, expected: str) -> bool:
+    """Constant-time token comparison; encodes first so non-ASCII tokens never raise."""
+    try:
+        return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+    except (UnicodeEncodeError, TypeError):  # pragma: no cover - defensive
+        return False
+
+
+def _header_value(scope: dict, header_name: str) -> str:
+    target = header_name.encode("latin-1")
+    for key, value in scope.get("headers") or []:
+        if key.lower() == target:
+            return value.decode("latin-1")
+    return ""
+
+
+def _operator_auth_error(detail: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=401,
+        content={"detail": detail},
+        headers={
+            "WWW-Authenticate": 'OperatorToken realm="retrain"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+class OperatorTokenMiddleware:
+    """Deny-by-default guard for mutating /api/* requests.
+
+    Read-only routes stay anonymous (public dashboard), and when OPERATOR_API_TOKEN is
+    unset every request passes through, so local Compose deployments keep working.
+    Implemented as pure ASGI middleware to leave request/response streaming (large CSV
+    uploads, FileResponse downloads) untouched.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        if method not in MUTATING_METHODS or not path.startswith(PROTECTED_PATH_PREFIX):
+            return await self.app(scope, receive, send)
+
+        expected = operator_token_from_env()
+        if not expected:
+            return await self.app(scope, receive, send)
+
+        provided = _header_value(scope, OPERATOR_TOKEN_HEADER)
+        if not provided:
+            response = _operator_auth_error(MISSING_TOKEN_DETAIL)
+        elif not tokens_equal(provided, expected):
+            client = (scope.get("client") or ("unknown", 0))[0]
+            logger.warning(
+                "Отклонён изменяющий запрос %s %s от %s: неверный токен оператора",
+                method,
+                path,
+                client,
+            )
+            response = _operator_auth_error(INVALID_TOKEN_DETAIL)
+        else:
+            return await self.app(scope, receive, send)
+
+        await response(scope, receive, send)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if not operator_token_from_env():
+        logger.warning(
+            "RETRAIN_OPERATOR_TOKEN не задан: изменяющие /api-запросы принимаются без авторизации "
+            "(допустимо только для локального запуска)."
+        )
     load_registry()
     yield
 
@@ -66,6 +182,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Registered before CORS on purpose: Starlette wraps the stack in reverse insertion
+# order, so CORSMiddleware ends up outermost and the 401 responses above still carry
+# CORS headers when a browser calls a cross-origin API.
+app.add_middleware(OperatorTokenMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -186,7 +306,12 @@ async def upload_dataset_file(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Ошибка при сохранении файла: {exc}") from exc
+        # Never echo raw exception text (paths, connection strings) on a public API.
+        logger.exception("Ошибка при сохранении загруженного файла '%s'", spec["filename"])
+        raise HTTPException(
+            status_code=500,
+            detail="Не удалось сохранить файл в хранилище версий. Подробности — в логах backend-api.",
+        ) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -220,9 +345,25 @@ def enqueue_retrain(req: RetrainRequest) -> dict:
             }
         )
     except Exception as exc:
-        err_msg = f"Не удалось поставить задачу в RabbitMQ ({RABBITMQ_URL}): {exc}"
-        update_job(job["job_id"], status="failed", step="Ошибка очереди RabbitMQ", error=err_msg)
-        raise HTTPException(status_code=503, detail=err_msg) from exc
+        # The AMQP URL carries credentials and the job registry is readable through the
+        # public /api/jobs route, so neither the URL nor the raw exception text may be
+        # echoed back or stored here. Diagnostics go to the backend log only.
+        logger.exception(
+            "Не удалось поставить задачу %s (версия %s) в очередь RabbitMQ",
+            job["job_id"],
+            req.version_id,
+        )
+        safe_msg = (
+            "Не удалось поставить задачу в очередь RabbitMQ. "
+            "Подробности — в логах backend-api."
+        )
+        update_job(
+            job["job_id"],
+            status="failed",
+            step="Ошибка очереди RabbitMQ",
+            error=safe_msg,
+        )
+        raise HTTPException(status_code=503, detail=safe_msg) from exc
 
     return {"status": "queued", "job": job}
 
@@ -248,6 +389,38 @@ def list_versions() -> dict:
         "active_version_id": reg["active_version_id"],
         "versions": list(reversed(reg["versions"])),
     }
+
+
+@app.get("/api/dashboard")
+def get_active_dashboard() -> FileResponse:
+    """Serve the active version's dashboard JSON anonymously (Cache-Control: no-store).
+
+    Falls back to the checked-in dashboard file when the active version has no rendered
+    data yet, so the public dashboard degrades instead of returning a JSON error.
+    """
+    reg = load_registry()
+    active_id = reg["active_version_id"]
+
+    candidates: list[Path] = []
+    if get_version(active_id) is not None:
+        base = VERSIONS_DIR.resolve()
+        v_dir = (VERSIONS_DIR / active_id).resolve()
+        if v_dir.parent == base:
+            candidates.append(v_dir / "dashboard_data.json")
+    candidates.append(DASHBOARD_PUBLIC_JSON)
+
+    for candidate in candidates:
+        if candidate.exists():
+            return FileResponse(
+                path=candidate,
+                media_type="application/json",
+                headers={"Cache-Control": "no-store"},
+            )
+
+    raise HTTPException(
+        status_code=404,
+        detail=f"Данные дашборда для активной версии '{active_id}' не найдены.",
+    )
 
 
 @app.post("/api/versions/{version_id}/activate")

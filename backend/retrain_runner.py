@@ -37,13 +37,12 @@ from backend.config import (
     BASE_FINAL_DATA_DIR,
     BASE_OUTPUTS_DIR,
     BASE_RAW_DIR,
-    DASHBOARD_PUBLIC_JSON,
     ROOT_DIR,
     STORAGE_DIR,
     USE_CLICKHOUSE,
     VERSIONS_DIR,
 )
-from backend.storage import atomic_copy_file, get_version, update_job, update_version
+from backend.storage import get_version, update_job, update_version
 from backend.validators import ALLOWED_FILE_TYPES
 
 # Ensure `src/` modules (`models`, `optimizer`, `segmentation`, `build_dataset`) are importable
@@ -696,7 +695,6 @@ def run_retrain_job(job_id: str, version_id: str, train_mode: str = "fast") -> d
             metrics = _run_full_pipeline_retrain(version, v_dir, train_mode=train_mode, progress_cb=_progress)
 
         update_version(version_id, status="ready", metrics=metrics)
-        atomic_copy_file(v_dir / "dashboard_data.json", DASHBOARD_PUBLIC_JSON)
         update_job(job_id, status="done", step="Готово", progress_pct=100, metrics=metrics)
         return metrics
     except Exception as exc:
