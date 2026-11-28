@@ -11,6 +11,9 @@
   --bg-subtle: #212123;
   --bg-hover: #2c2c2f;
   --border-subtle: #353537;
+  --border-card: #535355;
+  --export-hover: #ffed70;
+  --export-icon-ink: #fff;
   --border-strong: #565658;
   --text-primary: var(--ui-ink);
   --text-secondary: #c6c6c9;
@@ -46,6 +49,7 @@
   --bg-subtle: #efece3;
   --bg-hover: #e8e4d9;
   --border-subtle: #d6d2c7;
+  --border-card: #bdb8ab;
   --border-strong: #aea89a;
   --text-primary: #19191a;
   --text-secondary: #44423d;
@@ -107,15 +111,20 @@
 .skip-link:focus { transform: none; }
 .workspace-heading { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 18px 24px; padding: 16px 0 28px; }
 .workspace-heading h1 { font-size: clamp(2rem, 3.4vw, 3.08rem); line-height: 1.13; letter-spacing: -.055em; margin: 0; overflow-wrap: anywhere; }
-.workspace-path { color: var(--text-muted); font-size: 14px; margin: 0 0 9px; }
 .workspace-status { display: flex; align-items: center; gap: 16px; padding: 26px 0; flex-wrap: wrap; }
 .dashboard-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; position: relative; }
-.dashboard-toolbar .filter-trigger, .quarter-chip, .dashboard-toolbar .export-button {
+.dashboard-toolbar .filter-trigger, .quarter-chip {
   background: var(--bg-subtle); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 999px; min-height: 44px;
 }
 .dashboard-toolbar .filter-trigger { padding-inline: 14px; justify-content: space-between; gap: 4px; }
-.dashboard-toolbar .export-button { width: 44px; }
-.dashboard-toolbar .filter-trigger:hover, .dashboard-toolbar .export-button:hover { background: var(--bg-hover); }
+.dashboard-toolbar .filter-trigger:hover { background: var(--bg-hover); }
+.dashboard-toolbar .export-button {
+  min-height: 44px; padding: 6px 11px; border: 1px solid transparent; border-radius: 999px;
+  background: var(--accent-brand); color: var(--accent-brand-ink); white-space: nowrap;
+}
+.dashboard-toolbar .export-button:hover { background: var(--export-hover); }
+.export-button .MuiButton-startIcon { margin-inline: 0 6px; }
+.export-icon { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: var(--accent-brand-ink); color: var(--export-icon-ink); }
 .quarter-chip { display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
 .quarter-chip svg { color: var(--accent-primary); flex: none; }
 .download-message { position: absolute; inset: auto 0 -22px auto; color: var(--text-secondary); font-size: 12px; }
@@ -137,7 +146,7 @@
   gap: 14px;
 }
 .portfolio-card {
-  min-width: 0; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-card);
+  min-width: 0; background: var(--bg-surface); border: 1px solid var(--border-card); border-radius: var(--radius-card);
   padding: 21px 23px; display: flex; flex-direction: column;
 }
 .portfolio-card-head { display: flex; align-items: center; justify-content: space-between; gap: 7px; min-height: 38px; margin-bottom: 5px; }
@@ -195,7 +204,7 @@
 .recharts-cartesian-axis-tick-value { fill: var(--text-muted); font-size: 11px; }
 .recharts-default-tooltip { background: var(--bg-surface) !important; border-color: var(--border-strong) !important; color: var(--text-primary); }
 .recharts-tooltip-item { color: var(--text-primary) !important; }
-.panel { border-radius: var(--radius-card); }
+.panel { border-radius: var(--radius-card); border-color: var(--border-card); }
 .panel-title { font-size: 18px; }
 .table-wrap:focus-visible { outline-offset: -2px; }
 .mobile-records { display: none; }
@@ -217,8 +226,7 @@
   .portfolio-card .card-link { width: 44px; height: 44px; }
   .workspace-heading { padding: 9px 0 20px; align-items: stretch; gap: 15px; }
   .workspace-heading h1 { font-size: clamp(25px, 7vw, 36px); }
-  .workspace-path { font-size: 12px; }
-  .dashboard-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) 44px; width: 100%; }
+  .dashboard-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; }
   .dashboard-toolbar .filter-trigger { grid-column: 1 / -1; }
   .dashboard-toolbar:has(.download-message:not(:empty)) { margin-bottom: 18px; }
   .overview-grid, .portfolio-metrics, .budget-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
@@ -244,3 +252,7 @@
 
 .mobile-records h4 { margin: 0 0 7px; font-weight: 600; }
 .category-name { hyphens: auto; overflow-wrap: break-word; }
+
+@media (max-width: 390px) {
+  .dashboard-toolbar .quarter-chip, .dashboard-toolbar .export-button { grid-column: 1 / -1; justify-content: center; }
+}

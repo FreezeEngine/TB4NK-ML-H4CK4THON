@@ -126,7 +126,7 @@ function TurnoverCard({ value, curve }: { value: number; curve: Curve }) {
 export function PortfolioMetrics({ summary }: { summary: Summary }) {
   return (
     <section className="portfolio-metrics" aria-label="Финансовые показатели">
-      <article className="portfolio-card metric-card"><h2>Конкурсный Score</h2><p className="metric-value" data-testid="score">{formatRub(summary.score, true)}</p><p className="muted">Доп. маржа минус 70% выплат</p></article>
+      <article className="portfolio-card metric-card"><h2>Конкурсный Score</h2><p className={`metric-value ${summary.score > 0 ? 'val-pos' : summary.score < 0 ? 'val-neg' : ''}`} data-testid="score">{formatRub(summary.score, true)}</p><p className="muted">Доп. маржа минус 70% выплат</p></article>
       <article className="portfolio-card metric-card"><h2>Прямой финрез банка</h2><p className={`metric-value ${summary.directPnl < 0 ? 'val-neg' : ''}`} data-testid="direct-pnl">{formatRub(summary.directPnl, true)}</p><p className="muted">Доп. маржа минус 100% выплат</p></article>
       <article className="portfolio-card metric-card"><h2>Прогноз выплат</h2><p className="metric-value">{formatRub(summary.cashback)}</p><p className="muted">С учётом прироста оборота</p></article>
     </section>
