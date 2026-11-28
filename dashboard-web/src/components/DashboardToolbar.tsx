@@ -4,7 +4,7 @@ import IconButton from '@mui/material/IconButton';
 import Popover from '@mui/material/Popover';
 import Tooltip from '@mui/material/Tooltip';
 import { Checkbox, Input } from 'antd';
-import { CalendarDays, ChevronDown, Download, Search, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, Search, X } from 'lucide-react';
 import type { DashboardData } from '../types/dashboard';
 import type { Page } from '../features/navigation';
 import { createSubmission, type Selection } from '../features/portfolio';
@@ -92,10 +92,11 @@ export function DashboardToolbar({ data, page }: { data: DashboardData; page: Pa
         selection={selectedCategories} onChange={(selection) => dispatch(setFilter({ key: 'categories', selection }))} />
       <span className="quarter-chip" title="Условия фиксированы на весь квартал"><CalendarDays size={17} /><span>Окт — дек 2025</span></span>
       <Tooltip title="Скачать полный CSV для сдачи · фильтры не влияют" placement="bottom-end">
-        <Button className="export-button" data-ui={`${page}-export`} onClick={exportPolicy}
-          startIcon={<span className="export-icon" aria-hidden="true"><Download size={16} /></span>}>
-          Скачать полный CSV
-        </Button>
+        <IconButton className="export-button" data-ui={`${page}-export`} aria-label="Скачать полный CSV" onClick={exportPolicy}>
+          <svg className="export-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10.5 3h3v8.3l2.9-2.9 2.1 2.1-6.5 6.5-6.5-6.5 2.1-2.1 2.9 2.9V3ZM3 16h3v3h12v-3h3v6H3v-6Z" />
+          </svg>
+        </IconButton>
       </Tooltip>
       <span className="download-message" role="status">{downloadMessage}</span>
     </div>

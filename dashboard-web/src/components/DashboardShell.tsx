@@ -3,7 +3,9 @@ import IconButton from '@mui/material/IconButton';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
-import { Bell, Database, Landmark, Moon, Sun } from 'lucide-react';
+import { Bell, Database, Moon, Sun } from 'lucide-react';
+import bankLogo from '../assets/t-bank-logo.svg';
+import bankLogoDark from '../assets/t-bank-logo-dark.svg';
 import { pageHref, pageIds, pages, type Page } from '../features/navigation';
 import type { ThemeMode } from '../state/workspace';
 
@@ -56,7 +58,9 @@ export function DashboardShell({ page, mode, onThemeChange, onOpenDataset, toolb
         document.getElementById('dashboard-main')?.focus();
       }}>К содержимому</a>
       <header className="dashboard-header flex items-center justify-between">
-        <a href={pageHref('overview')} className="brand-logo" aria-label="Персональный кешбэк — на обзор"><Landmark size={34} strokeWidth={2.2} /></a>
+        <a href={pageHref('overview')} className="brand-logo" aria-label="Персональный кешбэк — на обзор">
+          <img src={mode === 'dark' ? bankLogoDark : bankLogo} alt="" width="95" height="34" />
+        </a>
         <div className="header-tools flex items-center">
           <ToggleButtonGroup className="theme-toggle" exclusive value={mode} aria-label="Цветовая тема"
             data-ui={`${page}-theme`} onChange={(_, next: ThemeMode | null) => next && onThemeChange(next)}>

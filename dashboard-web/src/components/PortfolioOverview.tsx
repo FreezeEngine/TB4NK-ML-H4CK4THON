@@ -32,7 +32,7 @@ function CoverageCard({ summary }: { summary: Summary }) {
   const max = Math.max(1, ...summary.distribution.map((item) => item.users));
   return (
     <PortfolioCard title="Охват клиентов" className="coverage-card" link="segments">
-      <div className="coverage-art" aria-hidden="true"><img src={artwork} alt="" width="385" height="280" fetchPriority="high" /></div>
+      <div className="coverage-art" aria-hidden="true"><img src={artwork} alt="" width="1200" height="800" fetchPriority="high" /></div>
       <div className="coverage-details">
         <div className="coverage-total flex items-start justify-between gap-2">
           <div><p className="portfolio-value" data-testid="coverage">{coverage}</p><p className="muted">из {number(summary.population)} клиентов</p></div>
