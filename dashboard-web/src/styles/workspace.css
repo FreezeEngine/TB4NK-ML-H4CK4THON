@@ -181,7 +181,7 @@
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, .89fr) minmax(0, .93fr) minmax(0, .22fr) minmax(0, 1.16fr);
-  grid-template-areas: 'coverage recommendations budget budget' 'coverage cost cost turnover';
+  grid-template-areas: 'turnover recommendations budget budget' 'turnover cost cost coverage';
   grid-template-rows: auto auto;
   gap: 14px;
 }
@@ -197,20 +197,22 @@
 .portfolio-card > .muted, .coverage-total .muted { margin: 3px 0 0; }
 .coverage-card { grid-area: coverage; padding: 0; overflow: hidden; }
 .coverage-card .portfolio-card-head { padding: 18px 20px 0; margin: 0; z-index: 1; }
-.coverage-art { position: relative; width: 100%; height: clamp(195px, 19.1vw, 295px); flex-shrink: 0; overflow: hidden; }
+.coverage-art { position: relative; width: 100%; height: 68px; flex-shrink: 0; overflow: hidden; }
 .coverage-art img { width: 100%; height: 100%; object-fit: cover; object-position: center 48%; mask-image: linear-gradient(transparent, #000 9%, #000 86%, transparent 100%); }
 :root[data-theme='light'] .coverage-art img { border-radius: 28px; mask-image: none; }
-.coverage-details { position: relative; margin-top: -14px; flex: 1; border-radius: 25px var(--radius-card) 0 0; border-top: 1px solid var(--border-strong); padding: 22px 21px 18px; background: color-mix(in srgb, var(--bg-subtle) 93%, transparent); display: flex; flex-direction: column; }
+.coverage-details { position: relative; margin-top: -10px; flex: 1; border-radius: 22px var(--radius-card) 0 0; border-top: 1px solid var(--border-strong); padding: 14px 18px 14px; background: color-mix(in srgb, var(--bg-subtle) 93%, transparent); display: flex; flex-direction: column; }
 .coverage-chip, .budget-percent { flex: none; padding: 6px 10px; border-radius: 999px; color: var(--accent-brand-ink); background: var(--accent-brand); font-weight: 600; font-variant-numeric: tabular-nums; }
-.coverage-details h3 { font-size: 16px; margin: 20px 0 0; border-top: 1px solid var(--border-subtle); padding-top: 14px; }
-.coverage-bars { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; align-items: end; flex: 1; min-height: 124px; margin: 0; padding: 0; list-style: none; text-align: center; }
+.coverage-details h3 { font-size: 15px; margin: 10px 0 0; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.coverage-bars { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; align-items: end; flex: 1; min-height: 78px; margin: 0; padding: 0; list-style: none; text-align: center; }
 .coverage-bars li { display: flex; flex-direction: column; gap: 4px; }
 .coverage-bar { position: relative; display: block; background: var(--bar-muted); border-radius: 9px; }
 .coverage-bar[data-highlight='true'] { background: var(--accent-brand); }
 .coverage-bar span { position: absolute; bottom: calc(100% + 4px); inset-inline: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .recommendations-card { grid-area: recommendations; }
 .budget-card { grid-area: budget; }
-.cost-card { grid-area: cost; }
+.cost-card { grid-area: cost; padding-block: 16px; }
+.cost-card .category-bars { margin-top: 10px; }
+.cost-card .category-bars li { grid-template-rows: 50px auto 1fr; }
 .turnover-card { grid-area: turnover; }
 .recommendations-card, .budget-card { min-height: 280px; }
 .category-bars { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 6px; margin: 16px 0 0; padding: 0; list-style: none; align-items: stretch; }
@@ -218,7 +220,7 @@
 .category-fill-track { display: flex; flex-direction: column; justify-content: flex-end; }
 .category-fill { background: var(--bar-muted); border-radius: 8px 8px 4px 4px; }
 .category-bars [data-highlight='true'] .category-fill { background: var(--accent-brand); }
-.category-bars [data-highlight='true'] .striped, .budget-progress .MuiLinearProgress-bar { background: repeating-linear-gradient(130deg, var(--accent-brand) 0 3px, var(--accent-brand-ink) 3px 6px); }
+.category-bars [data-highlight='true'] .striped, .budget-progress .MuiLinearProgress-bar { background: var(--accent-brand); }
 .category-amount { font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; align-self: start; overflow-wrap: anywhere; }
 .category-name { font-size: 11px; line-height: 1.24; color: var(--text-secondary); overflow-wrap: anywhere; }
 .budget-progress { margin: auto 0 13px; padding-top: 11px; }
@@ -230,7 +232,7 @@
 .budget-details dt, .budget-foot { color: var(--text-muted); font-size: 12px; }
 .budget-details dd { font-size: clamp(18px, 2vw, 25px); font-weight: 600; margin: 3px 0; font-variant-numeric: tabular-nums; }
 .budget-card > .budget-foot { margin-top: 8px; }
-.turnover-chart { height: 129px; margin: 0; }
+.turnover-chart { flex: 1; min-height: 220px; margin: 8px 0 0; }
 .curve-caption { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
 .turnover-chart .recharts-area-curve { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--chart-1) 45%, transparent)); }
 .portfolio-metrics, .budget-layout { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -239,6 +241,30 @@
 .metric-card { padding-block: 15px; }
 .metric-card h2 { font-size: 15px; }
 .metric-value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 4px 0 0; }
+.metric-formula { font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; margin: 4px 0 0; }
+.pie-dist-layout { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(150px, 1fr); align-items: center; gap: 12px; }
+.pie-dist-chart { width: 100%; min-width: 0; }
+.pie-dist-legend { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.pie-dist-legend li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
+.pie-dot { width: 10px; height: 10px; border-radius: 50%; }
+.pie-label { color: var(--text-secondary); }
+.pie-val { font-weight: 600; font-variant-numeric: tabular-nums; }
+.corr-pairs-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.corr-pair-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 10px; background: var(--bg-subtle); font-size: 13px;
+}
+.corr-matrix-table th, .corr-matrix-table td { padding: 2px; }
+.corr-col-label {
+  display: inline-block; max-width: 56px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 10.5px; font-weight: 500;
+}
+.corr-cell { min-width: 44px; padding: 5px 3px; font-size: 11px; font-weight: 600; }
+.corr-row-btn {
+  background: none; border: 0; padding: 4px 6px; border-radius: 6px; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; width: 100%;
+}
+.corr-row-btn:hover, .corr-row-btn.active { background: var(--accent-primary-soft); color: var(--accent-primary); }
 .methodology { margin: 0; }
 .chart-empty { margin: auto 0; padding-block: 16px; }
 .recharts-cartesian-axis-tick-value { fill: var(--text-muted); font-size: 11px; }
@@ -253,7 +279,7 @@
 .distribution-list .MuiLinearProgress-root { background-color: var(--bg-hover); border-radius: 999px; }
 
 @media (max-width: 1120px) {
-  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'coverage recommendations' 'coverage budget' 'cost turnover'; }
+  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'turnover recommendations' 'turnover budget' 'cost coverage'; }
 }
 @media (max-width: 720px) {
   .dashboard-shell { grid-template-columns: 48px minmax(0, 1fr); padding: 0 10px 22px 5px; column-gap: 8px; }
@@ -269,7 +295,7 @@
   .dashboard-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; }
   .dashboard-toolbar .filter-trigger { grid-column: 1 / -1; }
   .dashboard-toolbar:has(.download-message:not(:empty)) { margin-bottom: 18px; }
-  .overview-grid, .portfolio-metrics, .budget-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
+  .overview-grid, .portfolio-metrics, .budget-layout, .pie-dist-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
   .overview-grid > .portfolio-card { grid-area: auto; }
   .portfolio-card, .panel { padding: 15px; border-radius: 22px; }
   .coverage-card { padding: 0; }

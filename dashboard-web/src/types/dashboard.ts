@@ -104,6 +104,11 @@ export interface CompactUser {
   elast_pct: number;
 }
 
+export interface CategoryCorrelations {
+  category_ids: number[];
+  matrix: number[][];
+}
+
 export interface DashboardData {
   budget_limit_rub: number;
   lambda_client: number;
@@ -117,4 +122,5 @@ export interface DashboardData {
   policy_val_comparison: PolicyComparisonRow[];
   k_sweep: KSweepRow[];
   users_compact: CompactUser[];
+  category_correlations?: CategoryCorrelations | null;
 }

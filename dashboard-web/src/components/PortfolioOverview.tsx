@@ -35,15 +35,15 @@ function CoverageCard({ summary }: { summary: Summary }) {
       <div className="coverage-art" aria-hidden="true"><img src={artwork} alt="" width="385" height="280" fetchPriority="high" /></div>
       <div className="coverage-details">
         <div className="coverage-total flex items-start justify-between gap-2">
-          <div><p className="portfolio-value" data-testid="coverage">{number(summary.covered)}</p><p className="muted">из {number(summary.population)} клиентов</p></div>
-          <span className="coverage-chip">{coverage}</span>
+          <div><p className="portfolio-value" data-testid="coverage">{coverage}</p><p className="muted">из {number(summary.population)} клиентов</p></div>
+          <span className="coverage-chip">{number(summary.covered)}</span>
         </div>
         <h3>Категорий на клиента</h3>
         <ul className="coverage-bars" aria-label="Распределение клиентов по числу категорий">
           {summary.distribution.map(({ count, users }) => (
             <li key={count} aria-label={`${count} категорий: ${number(users)} клиентов`}>
               <span className="coverage-bar" data-highlight={users > 0 && users === max}
-                style={{ height: `${(users / max) * 62}px` }}><span>{number(users)}</span></span>
+                style={{ height: `${(users / max) * 44}px` }}><span>{number(users)}</span></span>
               <span className="muted">{count}</span>
             </li>
           ))}
@@ -79,10 +79,10 @@ export function BudgetCard({ amount, limit, link }: { amount: number; limit: num
   const used = amount / limit * 100;
   return (
     <PortfolioCard title="Бюджет квартала" className="budget-card" link={link}>
-      <p className="portfolio-value" data-testid="nominal-cost">{formatRub(amount)}</p>
+      <p className="portfolio-value" data-testid="nominal-cost">{formatPct(used)}</p>
       <p className="muted">Расчётный расход по базе 2024 · IV квартал 2025</p>
       <div className="budget-progress">
-        <span className="budget-percent">{formatPct(used)}</span>
+        <span className="budget-percent">{formatRub(amount)}</span>
         <LinearProgress variant="determinate" value={Math.min(used, 100)} aria-label="Доля общего лимита" aria-valuetext={formatPct(used)} />
       </div>
       <dl className="budget-details">
@@ -96,7 +96,7 @@ export function BudgetCard({ amount, limit, link }: { amount: number; limit: num
 
 function TurnoverCard({ value, curve }: { value: number; curve: Curve }) {
   return (
-    <PortfolioCard title="Прирост оборота" className="turnover-card" link="rates">
+    <PortfolioCard title="Прирост оборота" className="turnover-card" link="economics">
       <p className="portfolio-value">{formatShortRub(value)}</p>
       <p className="muted">Прогноз при выбранных ставках за квартал</p>
       <div className="curve-caption">Сценарии единой ставки для назначенных пар</div>
@@ -126,7 +126,11 @@ function TurnoverCard({ value, curve }: { value: number; curve: Curve }) {
 export function PortfolioMetrics({ summary }: { summary: Summary }) {
   return (
     <section className="portfolio-metrics" aria-label="Финансовые показатели">
-      <article className="portfolio-card metric-card"><h2>Конкурсный Score</h2><p className={`metric-value ${summary.score > 0 ? 'val-pos' : summary.score < 0 ? 'val-neg' : ''}`} data-testid="score">{formatRub(summary.score, true)}</p><p className="muted">Доп. маржа минус 70% выплат</p></article>
+      <article className="portfolio-card metric-card">
+        <h2>Конкурсный Score</h2>
+        <p className={`metric-value ${summary.score > 0 ? 'val-pos' : summary.score < 0 ? 'val-neg' : ''}`} data-testid="score">{formatRub(summary.score, true)}</p>
+        <p className="muted metric-formula">Score = Σ (m_c · ΔS − 0.7 · КБ)</p>
+      </article>
       <article className="portfolio-card metric-card"><h2>Прямой финрез банка</h2><p className={`metric-value ${summary.directPnl < 0 ? 'val-neg' : ''}`} data-testid="direct-pnl">{formatRub(summary.directPnl, true)}</p><p className="muted">Доп. маржа минус 100% выплат</p></article>
       <article className="portfolio-card metric-card"><h2>Прогноз выплат</h2><p className="metric-value">{formatRub(summary.cashback)}</p><p className="muted">С учётом прироста оборота</p></article>
     </section>
@@ -155,15 +159,14 @@ export function PortfolioOverview({ summary, limit, curve }: { summary: Summary;
   return <div className="view-stack">
     <div className="overview-grid">
       <CoverageCard summary={summary} />
-      <PortfolioCard title="Рекомендации" className="recommendations-card" link="offers">
+      <PortfolioCard title="Категории" className="recommendations-card" link="offers">
         <p className="portfolio-value" data-testid="assignments">{number(summary.assignments)}</p>
         <p className="muted">Назначений на квартал · клиент × категория</p>
         <CategoryBars categories={summary.categories} metric="assignments" />
       </PortfolioCard>
-      <BudgetCard amount={summary.budget} limit={limit} link="budget" />
-      <CategoryCostCard summary={summary} link="budget" />
+      <BudgetCard amount={summary.budget} limit={limit} link="economics" />
+      <CategoryCostCard summary={summary} link="economics" />
       <TurnoverCard value={summary.uplift} curve={curve} />
     </div>
-    <PortfolioMetrics summary={summary} />
   </div>;
 }

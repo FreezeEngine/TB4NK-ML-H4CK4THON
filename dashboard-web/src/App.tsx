@@ -10,6 +10,7 @@ import { BudgetView, PortfolioMetrics, PortfolioOverview } from './components/Po
 import { OffersTab } from './components/OffersTab';
 import { SegmentsTab } from './components/SegmentsTab';
 import { RatesTab } from './components/RatesTab';
+import { CorrelationsTab } from './components/CorrelationsTab';
 import { ValidationTab } from './components/ValidationTab';
 import { setFilter, setTheme, themeStorageKey, useWorkspace, useWorkspaceDispatch } from './state/workspace';
 import { usePage, type Page } from './features/navigation';
@@ -25,10 +26,10 @@ function DashboardView({ data, page }: { data: DashboardData; page: Page }) {
   const curve = useMemo(() => comparableTurnoverCurve(filtered.offers, filtered.rates), [filtered]);
   switch (page) {
     case 'overview': return <PortfolioOverview summary={summary} limit={data.budget_limit_rub} curve={curve} />;
-    case 'budget': return <BudgetView summary={summary} limit={data.budget_limit_rub} />;
     case 'offers': return <div className="view-stack"><PortfolioMetrics summary={summary} /><OffersTab filteredOffers={filtered.offers} filteredSegments={filtered.segments} /></div>;
     case 'segments': return <SegmentsTab filteredSegments={filtered.segments} filteredUsers={filtered.users} />;
-    case 'rates': return <RatesTab filteredRates={filtered.rates} />;
+    case 'economics': return <div className="view-stack"><BudgetView summary={summary} limit={data.budget_limit_rub} /><RatesTab filteredRates={filtered.rates} /></div>;
+    case 'correlations': return <CorrelationsTab categories={data.categories} correlations={data.category_correlations} />;
     case 'validation': return <div className="view-stack"><p className="muted methodology">Валидация за июль–сентябрь 2025 показана для всех данных, независимо от фильтров квартала.</p><ValidationTab policyComparison={data.policy_val_comparison} kSweep={data.k_sweep}
       stackingWeights={data.stacking_weights} featureImportance={data.feature_importance} /></div>;
   }

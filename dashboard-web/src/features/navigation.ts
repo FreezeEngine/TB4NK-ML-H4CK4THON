@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import { ChartNoAxesCombined, FlaskConical, Gift, LayoutGrid, UsersRound, Wallet } from 'lucide-react';
+import { ChartNoAxesCombined, FlaskConical, Gift, Grid3x3, LayoutGrid, UsersRound } from 'lucide-react';
 
 export const pages = {
   overview: { label: 'Обзор', title: 'Персональный кешбэк', icon: LayoutGrid },
   segments: { label: 'Сегменты', title: 'Портрет сегментов', icon: UsersRound },
   offers: { label: 'Рекомендации', title: 'Рекомендации', icon: Gift },
-  budget: { label: 'Бюджет', title: 'Бюджет квартала', icon: Wallet },
-  rates: { label: 'Экономика ставок', title: 'Экономика ставок', icon: ChartNoAxesCombined },
+  economics: { label: 'Экономика', title: 'Экономика', icon: ChartNoAxesCombined },
+  correlations: { label: 'Матрица трат', title: 'Матрица связей сфер трат', icon: Grid3x3 },
   validation: { label: 'Валидация ML', title: 'Валидация моделей', icon: FlaskConical },
 };
 export type Page = keyof typeof pages;

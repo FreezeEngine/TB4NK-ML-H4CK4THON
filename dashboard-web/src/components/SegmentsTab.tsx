@@ -54,7 +54,7 @@ export const SegmentsTab: React.FC<SegmentsTabProps> = ({ filteredSegments, filt
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div className="panel-grid-2">
         <div className="panel">
-          <h3 className="panel-title">Карта сегментов: Реакция vs Медианный доход</h3>
+          <h3 className="panel-title">Карта сегментов: Медианный доход vs Реакция</h3>
           <p className="panel-desc">Размер точки соответствует числу клиентов в сегменте</p>
           <div style={{ width: '100%', height: 340 }}>
             <ResponsiveContainer>
@@ -62,16 +62,16 @@ export const SegmentsTab: React.FC<SegmentsTabProps> = ({ filteredSegments, filt
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
                 <XAxis
                   type="number"
-                  dataKey="elast"
-                  name="Реакция при 2%"
-                  unit="%"
+                  dataKey="income"
+                  name="Мед. доход"
+                  unit="k ₽"
                   fontSize={12}
                 />
                 <YAxis
                   type="number"
-                  dataKey="income"
-                  name="Мед. доход"
-                  unit="k ₽"
+                  dataKey="elast"
+                  name="Реакция при 2%"
+                  unit="%"
                   fontSize={12}
                 />
                 <ZAxis type="number" dataKey="users" range={[80, 600]} name="Клиентов" />
