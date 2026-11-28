@@ -12,18 +12,21 @@ import {
   YAxis,
   ZAxis,
 } from 'recharts';
-import { SegmentSummary } from '../types/dashboard';
-import { formatRub } from '../utils/format';
+import { CompactUser, SegmentSummary } from '../types/dashboard';
+import { AnalyticTable } from './AnalyticTable';
+import { formatPct, formatRub } from '../utils/format';
+import { ClientDistributions } from './ClientDistributions';
 
 interface SegmentsTabProps {
   filteredSegments: SegmentSummary[];
+  filteredUsers: CompactUser[];
 }
 
-export const SegmentsTab: React.FC<SegmentsTabProps> = ({ filteredSegments }) => {
+export const SegmentsTab: React.FC<SegmentsTabProps> = ({ filteredSegments, filteredUsers }) => {
   if (filteredSegments.length === 0) {
     return (
       <div className="panel">
-        <div className="empty-state">Выберите хотя бы один сегмент в фильтре слева.</div>
+        <div className="empty-state">Выберите хотя бы один сегмент в фильтре над графиками.</div>
       </div>
     );
   }
@@ -130,49 +133,21 @@ export const SegmentsTab: React.FC<SegmentsTabProps> = ({ filteredSegments }) =>
         </div>
       </div>
 
+      <ClientDistributions users={filteredUsers} />
       <div className="panel">
         <h3 className="panel-title">Сводка и интерпретация сегментов ({filteredSegments.length})</h3>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Сегмент</th>
-                <th className="num">Клиентов</th>
-                <th className="num">Возраст</th>
-                <th className="num">Доход (k₽)</th>
-                <th className="num">Зарпл.</th>
-                <th className="num">Реакция 2%</th>
-                <th>Назначенные условия</th>
-                <th className="num">Score (70% КБ)</th>
-                <th className="num">Прямой P&amp;L</th>
-                <th className="num">Бюджет</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredSegments.map((s) => (
-                <tr key={s.segment_id}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{s.segment_name}</div>
-                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{s.segment_description}</div>
-                  </td>
-                  <td className="num">{s.n_users}</td>
-                  <td className="num">{s.mean_age.toFixed(1)}</td>
-                  <td className="num">{Math.round(s.median_income_k)}</td>
-                  <td className="num">{s.salary_share_pct.toFixed(0)}%</td>
-                  <td className="num">+{s.mean_elast_2pct.toFixed(0)}%</td>
-                  <td>{s.assigned_offers}</td>
-                  <td className={`num ${s.expected_score_rub >= 0 ? 'val-pos' : 'val-neg'}`}>
-                    {formatRub(s.expected_score_rub, true)}
-                  </td>
-                  <td className={`num ${s.direct_pnl_rub >= 0 ? 'val-pos' : 'val-neg'}`}>
-                    {formatRub(s.direct_pnl_rub, true)}
-                  </td>
-                  <td className="num">{formatRub(s.budget_used_rub)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AnalyticTable label="Сводка сегментов" rows={filteredSegments} rowKey={(row) => row.segment_id} columns={[
+          { label: 'Сегмент', render: (row) => <><strong>{row.segment_name}</strong><p className="muted">{row.segment_description}</p></> },
+          { label: 'Клиентов', numeric: true, render: (row) => row.n_users },
+          { label: 'Возраст', numeric: true, render: (row) => row.mean_age.toLocaleString('ru-RU') },
+          { label: 'Доход, тыс. ₽', numeric: true, render: (row) => Math.round(row.median_income_k) },
+          { label: 'Зарплатных', numeric: true, render: (row) => formatPct(row.salary_share_pct, 0) },
+          { label: 'Реакция при 2%', numeric: true, render: (row) => formatPct(row.mean_elast_2pct, 0) },
+          { label: 'Назначенные условия', render: (row) => row.assigned_offers },
+          { label: 'Score (70% КБ)', numeric: true, render: (row) => <span className={row.expected_score_rub >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.expected_score_rub, true)}</span> },
+          { label: 'Прямой финрез', numeric: true, render: (row) => <span className={row.direct_pnl_rub >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.direct_pnl_rub, true)}</span> },
+          { label: 'Бюджет', numeric: true, render: (row) => formatRub(row.budget_used_rub) },
+        ]} />
       </div>
     </div>
   );

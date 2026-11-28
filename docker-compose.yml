@@ -1,8 +1,8 @@
 services:
   dashboard:
     build:
-      context: ./dashboard-web
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: dashboard-web/Dockerfile
     container_name: cashback-dashboard-web
     ports:
       - "3000:80"

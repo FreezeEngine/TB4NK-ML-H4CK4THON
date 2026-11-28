@@ -10,7 +10,8 @@ import {
   YAxis,
 } from 'recharts';
 import { SegmentOffer, SegmentSummary } from '../types/dashboard';
-import { formatRub, formatShortRub } from '../utils/format';
+import { AnalyticTable } from './AnalyticTable';
+import { formatPct, formatRub, formatShortRub } from '../utils/format';
 
 interface OffersTabProps {
   filteredOffers: SegmentOffer[];
@@ -61,7 +62,7 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
         <div className="panel">
           <h3 className="panel-title">Матрица назначений: Сегмент × Категория</h3>
           <p className="panel-desc">В ячейке указана ставка кэшбэка (%) и прогнозный Score за Q4</p>
-          <div className="table-wrap">
+          <div className="table-wrap has-mobile-records" tabIndex={0} role="region" aria-label="Прокрутка: матрица назначений">
             <table className="heatmap-table">
               <thead>
                 <tr>
@@ -107,6 +108,16 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
               </tbody>
             </table>
           </div>
+          <ul className="mobile-records" aria-label="Матрица назначений">{filteredSegments.map((segment) => {
+            const assigned = uniqueCategories.flatMap((category) => {
+              const offer = offerLookup.get(`${segment.segment_id}:${category.id}`);
+              return offer ? [offer] : [];
+            });
+            if (!assigned.length) return null;
+            return <li key={segment.segment_id}><h4>{segment.segment_name}</h4><dl>{assigned.map((offer) =>
+              <div key={offer.category_id}><dt>{offer.name}</dt><dd>{offer.rate_pct}% · {formatRub(offer.V_mean, true)}</dd></div>,
+            )}</dl></li>;
+          })}</ul>
         </div>
 
         <div className="panel">
@@ -131,46 +142,18 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
 
       <div className="panel">
         <h3 className="panel-title">Детальная таблица предложений ({filteredOffers.length})</h3>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Сегмент</th>
-                <th>Категория</th>
-                <th className="num">Ставка</th>
-                <th className="num">Маржа m_c</th>
-                <th className="num">Клиентов</th>
-                <th className="num">Δ Оборот</th>
-                <th className="num">Выплаты КБ</th>
-                <th className="num">Бюджет (2024)</th>
-                <th className="num">Score (70% КБ)</th>
-                <th className="num">Прямой P&amp;L</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredOffers.map((o) => (
-                <tr key={`${o.segment_id}-${o.category_id}`}>
-                  <td>{o.segment_name}</td>
-                  <td>{o.name}</td>
-                  <td className="num">
-                    <span className="badge-rate">{o.rate_pct}%</span>
-                  </td>
-                  <td className="num">{(o.m_c * 100).toFixed(1)}%</td>
-                  <td className="num">{o.n_users}</td>
-                  <td className="num">{formatRub(o.delta_spend, true)}</td>
-                  <td className="num">{formatRub(o.expected_cb)}</td>
-                  <td className="num">{formatRub(o.C_bud)}</td>
-                  <td className={`num ${o.V_mean >= 0 ? 'val-pos' : 'val-neg'}`}>
-                    {formatRub(o.V_mean, true)}
-                  </td>
-                  <td className={`num ${o.direct_pnl_rub >= 0 ? 'val-pos' : 'val-neg'}`}>
-                    {formatRub(o.direct_pnl_rub, true)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <AnalyticTable label="Детальные предложения" rows={filteredOffers} rowKey={(row) => `${row.segment_id}-${row.category_id}`} columns={[
+          { label: 'Сегмент', render: (row) => row.segment_name },
+          { label: 'Категория', render: (row) => row.name },
+          { label: 'Ставка', numeric: true, render: (row) => <span className="badge-rate">{row.rate_pct}%</span> },
+          { label: 'Маржа', numeric: true, render: (row) => formatPct(row.m_c * 100) },
+          { label: 'Клиентов', numeric: true, render: (row) => row.n_users },
+          { label: 'Δ Оборот', numeric: true, render: (row) => formatRub(row.delta_spend, true) },
+          { label: 'Выплаты КБ', numeric: true, render: (row) => formatRub(row.expected_cb) },
+          { label: 'Бюджет (2024)', numeric: true, render: (row) => formatRub(row.C_bud) },
+          { label: 'Score (70% КБ)', numeric: true, render: (row) => <span className={row.V_mean >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.V_mean, true)}</span> },
+          { label: 'Прямой финрез', numeric: true, render: (row) => <span className={row.direct_pnl_rub >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.direct_pnl_rub, true)}</span> },
+        ]} />
       </div>
     </div>
   );
