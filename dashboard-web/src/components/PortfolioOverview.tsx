@@ -29,25 +29,15 @@ function PortfolioCard({ title, className = '', link, children }: { title: strin
 
 function CoverageCard({ summary }: { summary: Summary }) {
   const coverage = summary.population ? formatPct(summary.covered * 100 / summary.population) : '—';
-  const max = Math.max(1, ...summary.distribution.map((item) => item.users));
   return (
     <PortfolioCard title="Охват клиентов" className="coverage-card" link="segments">
       <div className="coverage-art" aria-hidden="true"><img src={artwork} alt="" width="1200" height="800" fetchPriority="high" /></div>
       <div className="coverage-details">
         <div className="coverage-total flex items-start justify-between gap-2">
-          <div><p className="portfolio-value" data-testid="coverage">{number(summary.covered)}</p><p className="muted">из {number(summary.population)} клиентов</p></div>
-          <span className="coverage-chip">{coverage}</span>
+          <div><p className="portfolio-value" data-testid="coverage">{coverage}</p><p className="muted">{number(summary.covered)} из {number(summary.population)} клиентов получат предложение в выбранном срезе</p></div>
+
         </div>
-        <h3>Категорий на клиента</h3>
-        <ul className="coverage-bars" aria-label="Распределение клиентов по числу категорий">
-          {summary.distribution.map(({ count, users }) => (
-            <li key={count} aria-label={`${count} категорий: ${number(users)} клиентов`}>
-              <span className="coverage-bar" data-highlight={users > 0 && users === max}
-                style={{ height: `${(users / max) * 62}px` }}><span>{number(users)}</span></span>
-              <span className="muted">{count}</span>
-            </li>
-          ))}
-        </ul>
+        <p className="muted">Без предложения по выбранным категориям: {number(summary.population - summary.covered)}. Это план только на квартал.</p>
       </div>
     </PortfolioCard>
   );
@@ -76,7 +66,7 @@ function CategoryBars({ categories, metric }: { categories: CategoryData; metric
 }
 
 export function BudgetCard({ amount, limit, link }: { amount: number; limit: number; link?: Page }) {
-  const used = amount / limit * 100;
+  const used = limit > 0 ? amount / limit * 100 : 0;
   return (
     <PortfolioCard title="Бюджет квартала" className="budget-card" link={link}>
       <p className="portfolio-value" data-testid="nominal-cost">{formatRub(amount)}</p>
@@ -98,7 +88,7 @@ function TurnoverCard({ value, curve }: { value: number; curve: Curve }) {
   return (
     <PortfolioCard title="Прирост оборота" className="turnover-card" link="rates">
       <p className="portfolio-value">{formatShortRub(value)}</p>
-      <p className="muted">Прогноз при выбранных ставках за квартал</p>
+      <p className="muted">Прогноз дополнительных покупок по картам за IV квартал 2025 относительно сценария без акции. Это оборот, не прибыль.</p>
       <div className="curve-caption">Сценарии единой ставки для назначенных пар</div>
       {curve.length ? (
         <figure className="turnover-chart" aria-label={`Прогноз прироста: ${curve.map((point) => `${point.rate}% — ${formatRub(point.uplift)}`).join('; ')}`}>
@@ -126,8 +116,8 @@ function TurnoverCard({ value, curve }: { value: number; curve: Curve }) {
 export function PortfolioMetrics({ summary }: { summary: Summary }) {
   return (
     <section className="portfolio-metrics" aria-label="Финансовые показатели">
-      <article className="portfolio-card metric-card"><h2>Конкурсный Score</h2><p className={`metric-value ${summary.score > 0 ? 'val-pos' : summary.score < 0 ? 'val-neg' : ''}`} data-testid="score">{formatRub(summary.score, true)}</p><p className="muted">Доп. маржа минус 70% выплат</p></article>
-      <article className="portfolio-card metric-card"><h2>Прямой финрез банка</h2><p className={`metric-value ${summary.directPnl < 0 ? 'val-neg' : ''}`} data-testid="direct-pnl">{formatRub(summary.directPnl, true)}</p><p className="muted">Доп. маржа минус 100% выплат</p></article>
+      <article className="portfolio-card metric-card"><h2>Показатель конкурса</h2><p className={`metric-value ${summary.score > 0 ? 'val-pos' : summary.score < 0 ? 'val-neg' : ''}`} data-testid="score">{formatRub(summary.score, true)}</p><p className="muted">Доп. маржа минус 70% выплат</p></article>
+      <article className="portfolio-card metric-card"><h2>Прогноз результата банка</h2><p className={`metric-value ${summary.directPnl < 0 ? 'val-neg' : ''}`} data-testid="direct-pnl">{formatRub(summary.directPnl, true)}</p><p className="muted">После выплаты всего кешбэка</p></article>
       <article className="portfolio-card metric-card"><h2>Прогноз выплат</h2><p className="metric-value">{formatRub(summary.cashback)}</p><p className="muted">С учётом прироста оборота</p></article>
     </section>
   );
@@ -153,6 +143,10 @@ export function BudgetView({ summary, limit }: { summary: Summary; limit: number
 
 export function PortfolioOverview({ summary, limit, curve }: { summary: Summary; limit: number; curve: Curve }) {
   return <div className="view-stack">
+    <section className="panel" aria-label="Вывод по выбранным предложениям">
+      <h2 className="panel-title">{!summary.assignments ? 'В выбранном срезе нет предложений' : summary.directPnl < 0 ? `Выплаты превысят дополнительную маржу на ${formatRub(-summary.directPnl)}` : summary.directPnl > 0 ? `После выплаты кешбэка останется ${formatRub(summary.directPnl)}` : 'По прогнозу выплаты равны дополнительной марже'}</h2>
+      <p className="panel-desc">{summary.assignments ? 'Прогноз на октябрь–декабрь 2025 относительно сценария без дополнительной акции. Изменение удержания клиентов не измерено.' : 'Проверьте фильтры сегментов и категорий. Отсутствие предложения не означает отток клиента.'}</p>
+    </section>
     <div className="overview-grid">
       <CoverageCard summary={summary} />
       <PortfolioCard title="Рекомендации" className="recommendations-card" link="offers">
@@ -161,7 +155,6 @@ export function PortfolioOverview({ summary, limit, curve }: { summary: Summary;
         <CategoryBars categories={summary.categories} metric="assignments" />
       </PortfolioCard>
       <BudgetCard amount={summary.budget} limit={limit} link="budget" />
-      <CategoryCostCard summary={summary} link="budget" />
       <TurnoverCard value={summary.uplift} curve={curve} />
     </div>
     <PortfolioMetrics summary={summary} />
