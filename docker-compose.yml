@@ -7,7 +7,94 @@ services:
     ports:
       - "3000:80"
     volumes:
-      # Live data mount: after re-running `python src/export_dashboard_json.py`,
-      # refresh the browser to see updated ML outputs without rebuilding the image.
+      # Live data mount: updates automatically when backend activates a new version.
       - ./dashboard-web/public/data:/usr/share/nginx/html/data:ro
     restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: cashback-clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      CLICKHOUSE_DB: cashback
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: cashback-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cashback-backend-api
+    ports:
+      - "8000:8000"
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_DB: cashback
+      USE_CLICKHOUSE: "true"
+    volumes:
+      - ./storage:/app/storage
+      - ./hackathon_cashback:/app/hackathon_cashback:ro
+      - ./outputs:/app/outputs:ro
+      - ./final_data:/app/final_data:ro
+      - ./submission.csv:/app/submission.csv:ro
+      - ./dashboard-web/public/data:/app/dashboard-web/public/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+  ml-worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cashback-ml-worker
+    command: ["python", "-m", "backend.worker"]
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_DB: cashback
+      USE_CLICKHOUSE: "true"
+    volumes:
+      - ./storage:/app/storage
+      - ./hackathon_cashback:/app/hackathon_cashback:ro
+      - ./outputs:/app/outputs:ro
+      - ./final_data:/app/final_data:ro
+      - ./submission.csv:/app/submission.csv:ro
+      - ./dashboard-web/public/data:/app/dashboard-web/public/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  clickhouse_data:

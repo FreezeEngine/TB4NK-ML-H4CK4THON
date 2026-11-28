@@ -1,5 +1,6 @@
 # Large raw data (>100 MB GitHub limit)
 hackathon_cashback/transactions.csv
+storage/
 
 # Training logs & Python caches
 catboost_info/

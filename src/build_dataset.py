@@ -328,6 +328,142 @@ def build_monthly_panel(
     return panel, um_all, u24
 
 
+def build_monthly_panel_from_preagg(
+    preagg: pd.DataFrame,
+    cards: pd.DataFrame,
+    offers: pd.DataFrame,
+    all_user_ids: np.ndarray,
+    eligible_cat_ids: list[int],
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """
+    Build the exact same (panel, um_all, u24) from compact ClickHouse SQL aggregates
+    grouped by (user_id, month, category_id, card_index) — zero raw transactions in RAM.
+    """
+    df = preagg.copy()
+    df["month_index"] = df["month"].map(MONTH_TO_IDX)
+    df = df[df["month_index"].notna()].copy()
+    df["month_index"] = df["month_index"].astype("int8")
+    df = df.merge(cards[["user_id", "card_index", "card_type"]], on=["user_id", "card_index"], how="left")
+    df["pos_credit_amt"] = np.where(df["card_type"] == "Credit", df["pos_amt"], 0.0)
+
+    # A. User x Month across ALL categories
+    um_all = df.groupby(["user_id", "month_index"], observed=True).agg(
+        u_tot_spend_all=("pos_amt", "sum"),
+        u_tot_refund_all=("refund_amt", "sum"),
+        u_tot_tx_all=("n_pos", "sum"),
+        u_tot_err_all=("n_pos_err", "sum"),
+        u_online_amt=("pos_online_amt", "sum"),
+        u_nfc_amt=("pos_nfc_amt", "sum"),
+        u_chip_amt=("pos_chip_amt", "sum"),
+        u_credit_amt=("pos_credit_amt", "sum"),
+        u_n_cats_active=("category_id", "nunique"),
+    ).reset_index()
+
+    # B. User 2024 organic summary
+    df24 = df[df["month_index"] <= 12]
+    u24_all = df24.groupby("user_id").agg(
+        tot_spend_24_all=("pos_amt", "sum"),
+        tot_spend_24_clean_all=("pos_clean_amt", "sum"),
+        tot_refund_24_all=("refund_amt", "sum"),
+        n_tx_24_all=("n_pos", "sum"),
+        n_err_24_all=("n_pos_err", "sum"),
+        n_active_months_24=("month_index", "nunique"),
+        n_active_cats_24_all=("category_id", "nunique"),
+        online_amt_24=("pos_online_amt", "sum"),
+        nfc_amt_24=("pos_nfc_amt", "sum"),
+        chip_amt_24=("pos_chip_amt", "sum"),
+        credit_amt_24=("pos_credit_amt", "sum"),
+    ).reset_index()
+
+    df24_el = df24[df24["category_id"].isin(eligible_cat_ids)]
+    uc24_el = df24_el.groupby(["user_id", "category_id"])["pos_amt"].sum().reset_index()
+    u24_el_tot = uc24_el.groupby("user_id")["pos_amt"].sum().rename("tot_spend_24_elig")
+    u24_el_ncats = uc24_el[uc24_el["pos_amt"] > 0].groupby("user_id")["category_id"].nunique().rename("n_active_cats_24_elig")
+    uc24_el = uc24_el.merge(u24_el_tot, on="user_id")
+    uc24_el["share_sq"] = (uc24_el["pos_amt"] / uc24_el["tot_spend_24_elig"].clip(lower=1e-9)) ** 2
+    u24_hhi = uc24_el.groupby("user_id")["share_sq"].sum().rename("cat_hhi_24")
+
+    u24 = pd.DataFrame({"user_id": all_user_ids})
+    u24 = u24.merge(u24_all, on="user_id", how="left")
+    u24 = u24.merge(u24_el_tot, on="user_id", how="left")
+    u24 = u24.merge(u24_el_ncats, on="user_id", how="left")
+    u24 = u24.merge(u24_hhi, on="user_id", how="left")
+    u24 = u24.fillna(0.0)
+
+    denom = u24["tot_spend_24_all"].clip(lower=1.0)
+    u24["online_share_24"] = (u24["online_amt_24"] / denom).astype("float32")
+    u24["nfc_share_24"] = (u24["nfc_amt_24"] / denom).astype("float32")
+    u24["chip_share_24"] = (u24["chip_amt_24"] / denom).astype("float32")
+    u24["credit_tx_share_24"] = (u24["credit_amt_24"] / denom).astype("float32")
+    u24["refund_rate_24"] = (u24["tot_refund_24_all"] / denom).astype("float32")
+    u24["err_rate_24"] = (u24["n_err_24_all"] / u24["n_tx_24_all"].clip(lower=1.0)).astype("float32")
+    u24["elig_spend_share_24"] = (u24["tot_spend_24_elig"] / denom).astype("float32")
+    u24.drop(columns=["online_amt_24", "nfc_amt_24", "chip_amt_24", "credit_amt_24"], inplace=True)
+
+    # C. Dense monthly panel for eligible categories
+    df_el = df[df["category_id"].isin(eligible_cat_ids)]
+    agg_ucm = df_el.groupby(["user_id", "month_index", "category_id"], observed=True).agg(
+        spend_pos_all=("pos_amt", "sum"),
+        spend_pos_clean=("pos_clean_amt", "sum"),
+        refund_rub=("refund_amt", "sum"),
+        n_tx_pos=("n_pos", "sum"),
+        n_tx_clean=("n_pos_clean", "sum"),
+        n_tx_err=("n_pos_err", "sum"),
+        n_tx_refund=("n_refund", "sum"),
+        n_tx_zero=("n_zero", "sum"),
+        cashback_rub=("cashback_rub", "sum"),
+        online_amt=("pos_online_amt", "sum"),
+        credit_amt=("pos_credit_amt", "sum"),
+    ).reset_index()
+
+    idx = pd.MultiIndex.from_product(
+        [all_user_ids, range(1, 22), eligible_cat_ids],
+        names=["user_id", "month_index", "category_id"],
+    )
+    panel = pd.DataFrame(index=idx).reset_index()
+    panel["month"] = panel["month_index"].map({v: k for k, v in MONTH_TO_IDX.items()})
+    panel = panel.merge(agg_ucm, on=["user_id", "month_index", "category_id"], how="left")
+
+    fill_zero = [
+        "spend_pos_all", "spend_pos_clean", "refund_rub",
+        "n_tx_pos", "n_tx_clean", "n_tx_err", "n_tx_refund", "n_tx_zero",
+        "cashback_rub", "online_amt", "credit_amt",
+    ]
+    panel[fill_zero] = panel[fill_zero].fillna(0.0)
+    for c in ["n_tx_pos", "n_tx_clean", "n_tx_err", "n_tx_refund", "n_tx_zero"]:
+        panel[c] = panel[c].astype("int32")
+
+    panel["spend_net"] = panel["spend_pos_all"] - panel["refund_rub"]
+    panel["avg_ticket"] = np.where(panel["n_tx_pos"] > 0, panel["spend_pos_all"] / panel["n_tx_pos"], 0.0)
+    panel["online_spend_share"] = np.where(
+        panel["spend_pos_all"] > 0, panel["online_amt"] / panel["spend_pos_all"], 0.0
+    ).astype("float32")
+    panel["credit_spend_share"] = np.where(
+        panel["spend_pos_all"] > 0, panel["credit_amt"] / panel["spend_pos_all"], 0.0
+    ).astype("float32")
+    panel.drop(columns=["online_amt", "credit_amt"], inplace=True)
+
+    off = offers.copy()
+    off["month_index"] = off["month"].map(MONTH_TO_IDX).astype("int8")
+    um_off_cnt = (
+        off.groupby(["user_id", "month_index"])["category_id"]
+        .count()
+        .rename("n_offers_user_month")
+        .reset_index()
+    )
+    panel = panel.merge(
+        off[["user_id", "month_index", "category_id", "rate_pct"]],
+        on=["user_id", "month_index", "category_id"],
+        how="left",
+    )
+    panel["rate_pct"] = panel["rate_pct"].fillna(0).astype("int8")
+    panel["is_treated"] = (panel["rate_pct"] > 0).astype("int8")
+    panel = panel.merge(um_off_cnt, on=["user_id", "month_index"], how="left")
+    panel["n_offers_user_month"] = panel["n_offers_user_month"].fillna(0).astype("int8")
+    panel["has_spend_pos"] = (panel["spend_pos_all"] > 0).astype("int8")
+    return panel, um_all, u24
+
+
 def build_point_in_time_snapshot(
     target_month_idx: int,
     target_month_str: str,
@@ -606,7 +742,7 @@ def build_point_in_time_snapshot(
     return df
 
 
-def main() -> None:
+def main(preaggregated_tx: pd.DataFrame | None = None) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     print(f"Reading raw data from: {RAW_DIR}")
 
@@ -616,28 +752,6 @@ def main() -> None:
     offers_raw = pd.read_csv(RAW_DIR / "offers_log.csv", sep=";")
     rules = json.loads((RAW_DIR / "offer_rules.json").read_text(encoding="utf-8"))
 
-    tx = pd.read_csv(
-        RAW_DIR / "transactions.csv",
-        sep=";",
-        usecols=[
-            "tx_id", "user_id", "card_index", "ts", "amount_rub",
-            "cashback_rub", "channel", "mcc", "category_id", "error",
-        ],
-        dtype={
-            "tx_id": "int64",
-            "user_id": "int32",
-            "card_index": "int8",
-            "ts": "string",
-            "amount_rub": "float64",
-            "cashback_rub": "float64",
-            "channel": "category",
-            "mcc": "int32",
-            "category_id": "int16",
-            "error": "string",
-        },
-    )
-    print(f"Loaded: users={len(users_raw)}, cards={len(cards_raw)}, offers={len(offers_raw)}, tx={len(tx):,}")
-
     el_cats = cats_raw[cats_raw["eligible"] == 1].copy().reset_index(drop=True)
     eligible_cat_ids = sorted(el_cats["category_id"].tolist())
     all_user_ids = np.sort(users_raw["user_id"].unique())
@@ -646,8 +760,47 @@ def main() -> None:
     users_clean = clean_users(users_raw)
 
     # 2. Build lossless monthly panel + 2024 organic user aggregates
-    print("Building lossless monthly panel (1535 x 21 x 22)...")
-    panel, um_all, u24 = build_monthly_panel(tx, cards_raw, offers_raw, all_user_ids, eligible_cat_ids)
+    if preaggregated_tx is not None:
+        print(
+            f"Loaded: users={len(users_raw)}, cards={len(cards_raw)}, offers={len(offers_raw)}, "
+            f"clickhouse_agg_rows={len(preaggregated_tx):,}"
+        )
+        print("Building lossless monthly panel from ClickHouse aggregates (zero raw tx in RAM)...")
+        panel, um_all, u24 = build_monthly_panel_from_preagg(
+            preaggregated_tx, cards_raw, offers_raw, all_user_ids, eligible_cat_ids
+        )
+        t0_ref = preaggregated_tx[
+            (preaggregated_tx["month"] < "2025-01") & (preaggregated_tx["category_id"].isin(eligible_cat_ids))
+        ]
+        s0_ref_sum = float(t0_ref["pos_amt"].sum() / 12.0)
+        cb_ref = float(preaggregated_tx["cashback_rub"].sum())
+    else:
+        tx = pd.read_csv(
+            RAW_DIR / "transactions.csv",
+            sep=";",
+            usecols=[
+                "tx_id", "user_id", "card_index", "ts", "amount_rub",
+                "cashback_rub", "channel", "mcc", "category_id", "error",
+            ],
+            dtype={
+                "tx_id": "int64",
+                "user_id": "int32",
+                "card_index": "int8",
+                "ts": "string",
+                "amount_rub": "float64",
+                "cashback_rub": "float64",
+                "channel": "category",
+                "mcc": "int32",
+                "category_id": "int16",
+                "error": "string",
+            },
+        )
+        print(f"Loaded: users={len(users_raw)}, cards={len(cards_raw)}, offers={len(offers_raw)}, tx={len(tx):,}")
+        print("Building lossless monthly panel...")
+        panel, um_all, u24 = build_monthly_panel(tx, cards_raw, offers_raw, all_user_ids, eligible_cat_ids)
+        t0_ref = tx[(tx["ts"] < "2025-01-01") & (tx["amount_rub"] > 0) & (tx["category_id"].isin(eligible_cat_ids))]
+        s0_ref_sum = float(t0_ref["amount_rub"].sum() / 12.0)
+        cb_ref = float(tx["cashback_rub"].sum())
 
     # Enrich users with 2024 organic behavioral aggregates (ZERO 2025 leakage!)
     users_static_enriched = users_clean.merge(u24, on="user_id", how="left")
@@ -756,22 +909,20 @@ def main() -> None:
 
     # --- INTEGRITY & ZERO-LEAKAGE ASSERTIONS ---
     # Check 1: Exact match to check_submission.py s0 formula
-    t0_ref = tx[(tx["ts"] < "2025-01-01") & (tx["amount_rub"] > 0) & (tx["category_id"].isin(eligible_cat_ids))]
-    s0_ref_sum = float(t0_ref["amount_rub"].sum() / 12.0)
     s0_our_sum = float(budget_s0["s0_2024"].sum())
     assert abs(s0_ref_sum - s0_our_sum) < 1e-4, f"Budget s0 mismatch: ref={s0_ref_sum}, ours={s0_our_sum}"
 
     # Check 2: Cashback sum lossless
-    cb_ref = float(tx["cashback_rub"].sum())
     cb_panel = float(panel["cashback_rub"].sum())
     assert abs(cb_ref - cb_panel) < 1e-3, f"Cashback mismatch: ref={cb_ref}, panel={cb_panel}"
 
     # Check 3: Exact row counts (zero rows dropped)
-    assert len(users_final) == 1535
-    assert len(panel) == 1535 * 21 * 22
-    assert len(train_df) == 1535 * 6 * 22
-    assert len(val_df) == 1535 * 3 * 22
-    assert len(inf_df) == 1535 * 22
+    n_u, n_c = len(all_user_ids), len(eligible_cat_ids)
+    assert len(users_final) == n_u
+    assert len(panel) == n_u * len(ALL_MONTHS) * n_c
+    assert len(train_df) == n_u * len(TRAIN_MONTHS) * n_c
+    assert len(val_df) == n_u * len(VAL_MONTHS) * n_c
+    assert len(inf_df) == n_u * n_c
 
     # Check 4: Same feature columns across train, val, inference
     id_cols = ["user_id", "month", "month_index", "category_id"]
