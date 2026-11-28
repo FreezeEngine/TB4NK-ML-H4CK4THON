@@ -182,7 +182,7 @@
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, .89fr) minmax(0, .93fr) minmax(0, .22fr) minmax(0, 1.16fr);
-  grid-template-areas: 'coverage recommendations budget budget' 'coverage cost cost turnover';
+  grid-template-areas: 'coverage recommendations budget budget' 'coverage turnover turnover turnover';
   grid-template-rows: auto auto;
   gap: 14px;
 }
@@ -295,11 +295,11 @@
 .table-wrap:focus-visible { outline-offset: -2px; }
 .mobile-records { display: none; }
 .distribution-list { display: grid; gap: 8px; list-style: none; padding: 0; }
-.distribution-list li { display: grid; grid-template-columns: minmax(72px, auto) 1fr 44px; gap: 8px; align-items: center; }
+.distribution-list li { display: grid; grid-template-columns: minmax(72px, auto) 1fr auto; gap: 8px; align-items: center; }
 .distribution-list .MuiLinearProgress-root { background-color: var(--bg-hover); border-radius: 999px; }
 
 @media (max-width: 1120px) {
-  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'coverage recommendations' 'coverage budget' 'cost turnover'; }
+  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'coverage recommendations' 'budget turnover'; }
 }
 @media (max-width: 720px) {
   .dashboard-shell { grid-template-columns: 48px minmax(0, 1fr); padding: 0 10px 22px 5px; column-gap: 8px; }

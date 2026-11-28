@@ -3,7 +3,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -43,7 +43,7 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
       cur.directPnl += o.direct_pnl_rub;
       map.set(o.name, cur);
     });
-    return Array.from(map.values()).sort((a, b) => b.score - a.score);
+    return Array.from(map.values()).sort((a, b) => b.directPnl - a.directPnl);
   }, [filteredOffers]);
 
   if (filteredOffers.length === 0) {
@@ -61,7 +61,7 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
       <div className="panel-grid-asymmetric">
         <div className="panel">
           <h3 className="panel-title">Матрица назначений: Сегмент × Категория</h3>
-          <p className="panel-desc">В ячейке указана ставка кэшбэка (%) и прогнозный Score за Q4</p>
+          <p className="panel-desc">Ставка и прогноз результата банка после всей выплаты. Профиль прошлых трат не обязательно совпадает с категорией, где акция выгодна.</p>
           <div className="table-wrap has-mobile-records" tabIndex={0} role="region" aria-label="Прокрутка: матрица назначений">
             <table className="heatmap-table">
               <thead>
@@ -94,7 +94,7 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
                               {off ? (
                                 <>
                                   <span className="heat-rate">{off.rate_pct}%</span>
-                                  <span className="heat-score">{formatShortRub(off.V_mean)}</span>
+                                  <span className="heat-score">{formatShortRub(off.direct_pnl_rub)}</span>
                                 </>
                               ) : (
                                 '—'
@@ -115,25 +115,23 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
             });
             if (!assigned.length) return null;
             return <li key={segment.segment_id}><h4>{segment.segment_name}</h4><dl>{assigned.map((offer) =>
-              <div key={offer.category_id}><dt>{offer.name}</dt><dd>{offer.rate_pct}% · {formatRub(offer.V_mean, true)}</dd></div>,
+              <div key={offer.category_id}><dt>{offer.name}</dt><dd>{offer.rate_pct}% · {formatRub(offer.direct_pnl_rub, true)}</dd></div>,
             )}</dl></li>;
           })}</ul>
         </div>
 
         <div className="panel">
-          <h3 className="panel-title">Бюджет, Score и Прямой P&amp;L по категориям</h3>
-          <p className="panel-desc">Сравнение расчётного бюджета (2024), конкурсного Score и прямого P&amp;L (₽)</p>
+          <h3 className="panel-title">Какие категории окупаются?</h3>
+          <p className="panel-desc">Прогноз на квартал после выплаты всего кешбэка: левее нуля — убыток, правее — положительный вклад.</p>
           <div style={{ width: '100%', height: 380 }}>
             <ResponsiveContainer>
               <BarChart data={byCategory} layout="vertical" margin={{ top: 8, right: 20, left: 20, bottom: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
-                <XAxis type="number" tickFormatter={(v: number) => `${Math.round(v / 1000)}k`} fontSize={12} />
+                <XAxis type="number" tickFormatter={(v: number) => `${Math.round(v / 1000)} тыс.`} fontSize={12} />
                 <YAxis type="category" dataKey="name" width={135} fontSize={12} />
                 <Tooltip formatter={(value: number) => formatRub(value, true)} />
-                <Legend />
-                <Bar dataKey="budget" name="Бюджет (2024)" fill="var(--chart-1)" radius={[0, 4, 4, 0]} />
-                <Bar dataKey="score" name="Score (70% КБ)" fill="var(--chart-2)" radius={[0, 4, 4, 0]} />
-                <Bar dataKey="directPnl" name="Прямой P&L (100% КБ)" fill="var(--chart-3)" radius={[0, 4, 4, 0]} />
+                <ReferenceLine x={0} stroke="var(--text-primary)" />
+                <Bar dataKey="directPnl" name="Результат после выплат, ₽" fill="var(--chart-1)" />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -150,7 +148,7 @@ export const OffersTab: React.FC<OffersTabProps> = ({ filteredOffers, filteredSe
           { label: 'Клиентов', numeric: true, render: (row) => row.n_users },
           { label: 'Δ Оборот', numeric: true, render: (row) => formatRub(row.delta_spend, true) },
           { label: 'Выплаты КБ', numeric: true, render: (row) => formatRub(row.expected_cb) },
-          { label: 'Бюджет (2024)', numeric: true, render: (row) => formatRub(row.C_bud) },
+          { label: 'Номинал на IV кв. 2025', numeric: true, render: (row) => formatRub(row.C_bud) },
           { label: 'Score (70% КБ)', numeric: true, render: (row) => <span className={row.V_mean >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.V_mean, true)}</span> },
           { label: 'Прямой финрез', numeric: true, render: (row) => <span className={row.direct_pnl_rub >= 0 ? 'val-pos' : 'val-neg'}>{formatRub(row.direct_pnl_rub, true)}</span> },
         ]} />
