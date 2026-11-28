@@ -146,6 +146,18 @@ def _build_dashboard_bundle(
     user_points["income_k"] = (user_points["income_rub_year_imp"] / 1000.0).round(1)
     user_points["elast_pct"] = (user_points["pred_elast_2pct"] * 100.0).round(1)
 
+    panel_path = data_dir / "panel_monthly.parquet"
+    if not panel_path.exists():
+        panel_path = BASE_FINAL_DATA_DIR / "panel_monthly.parquet"
+    cat_correlations = None
+    if panel_path.exists():
+        panel = pd.read_parquet(panel_path, columns=["user_id", "category_id", "spend_pos_all"])
+        uc = panel.groupby(["user_id", "category_id"])["spend_pos_all"].sum().unstack(fill_value=0)
+        ordered_ids = [int(cid) for cid in cats.sort_values("m_c", ascending=False)["category_id"].tolist() if int(cid) in uc.columns]
+        if ordered_ids:
+            corr = uc[ordered_ids].corr(method="spearman").fillna(0.0).round(3)
+            cat_correlations = {"category_ids": ordered_ids, "matrix": corr.values.tolist()}
+
     raw_bundle = {
         "budget_limit_rub": float(meta["budget"]["quarterly_budget_025_rub"]),
         "lambda_client": float(meta["budget"]["lambda_client_value_weight"]),
@@ -163,6 +175,7 @@ def _build_dashboard_bundle(
         "users_compact": user_points[
             ["user_id", "segment_id", "age_at_window_end", "income_k", "is_salary_client", "elast_pct"]
         ].to_dict(orient="records"),
+        "category_correlations": cat_correlations,
     }
     bundle = _sanitize_json_obj(raw_bundle)
 

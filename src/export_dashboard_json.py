@@ -12,6 +12,22 @@ OUT_DIR = ROOT / "outputs"
 WEB_DATA_PATH = ROOT / "dashboard-web" / "public" / "data" / "dashboard_data.json"
 
 
+def compute_category_correlations(data_dir: Path, cats: pd.DataFrame) -> dict | None:
+    """Compute 22x22 Spearman correlation matrix of client category spend."""
+    panel_path = data_dir / "panel_monthly.parquet"
+    if not panel_path.exists():
+        return None
+    panel = pd.read_parquet(panel_path, columns=["user_id", "category_id", "spend_pos_all"])
+    uc = panel.groupby(["user_id", "category_id"])["spend_pos_all"].sum().unstack(fill_value=0)
+    ordered_ids = [int(cid) for cid in cats.sort_values("m_c", ascending=False)["category_id"].tolist() if int(cid) in uc.columns]
+    uc = uc[ordered_ids]
+    corr = uc.corr(method="spearman").fillna(0.0).round(3)
+    return {
+        "category_ids": ordered_ids,
+        "matrix": corr.values.tolist(),
+    }
+
+
 def main() -> None:
     WEB_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
 
@@ -48,6 +64,7 @@ def main() -> None:
         "users_compact": user_points[
             ["user_id", "segment_id", "age_at_window_end", "income_k", "is_salary_client", "elast_pct"]
         ].to_dict(orient="records"),
+        "category_correlations": compute_category_correlations(DATA_DIR, cats),
     }
 
     WEB_DATA_PATH.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
