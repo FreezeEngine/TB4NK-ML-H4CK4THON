@@ -4,6 +4,8 @@ The dashboard remains on CapRover and deploys from GitHub `main`. Its Nginx reso
 
 Set `RETRAIN_RELEASE` to the release commit and `RETRAIN_TRANSACTIONS` to the absolute path of the synthetic `transactions.csv` extracted from the hackathon archive. The file is intentionally not in Git. In a root-only env file set `RABBITMQ_PASSWORD` and `CLICKHOUSE_PASSWORD` to independently generated hex passwords and `RETRAIN_OPERATOR_TOKEN` to the demo operator credential. Keep the database credentials stable across releases; they initialize persistent services. The dashboard and version history are public; dataset upload, retraining and activation require the operator token in the Dataset Manager.
 
+Before starting Compose, put a hard link to the CSV in the release checkout with `ln "$RETRAIN_TRANSACTIONS" hackathon_cashback/transactions.csv` (or copy it if the paths are on different filesystems). The nested read-only bind needs an existing mount target.
+
 ```sh
 docker compose --env-file /opt/tbank-retrain/retrain.env -f deploy/compose.s0.yml config --quiet
 docker compose --env-file /opt/tbank-retrain/retrain.env -f deploy/compose.s0.yml up -d --build --wait

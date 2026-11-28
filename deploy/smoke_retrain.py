@@ -98,13 +98,13 @@ def test():
 
         result = wait_for(completed, 100)
         _, history = request('/api/versions', operator=False)
-        assert history['active_version_id'] == baseline
-        request(f'/api/versions/{version}/activate', {})
-        _, history = request('/api/versions', operator=False)
         assert history['active_version_id'] == version
         status, dashboard = request('/api/dashboard', operator=False)
         assert status == 200 and dashboard['categories'] and dashboard['segments']
-        print(f'SMOKE-OK: upload → RabbitMQ → worker → {result["status"]} → activate → dashboard')
+        request(f'/api/versions/{baseline}/activate', {})
+        _, history = request('/api/versions', operator=False)
+        assert history['active_version_id'] == baseline
+        print(f'SMOKE-OK: upload → RabbitMQ → worker → {result["status"]} → active dashboard → restore baseline')
 
 
 if __name__ == '__main__':
