@@ -92,8 +92,10 @@ export function DashboardToolbar({ data, page }: { data: DashboardData; page: Pa
         selection={selectedCategories} onChange={(selection) => dispatch(setFilter({ key: 'categories', selection }))} />
       <span className="quarter-chip" title="Условия фиксированы на весь квартал"><CalendarDays size={17} /><span>Окт — дек 2025</span></span>
       <Tooltip title="Скачать полный CSV для сдачи · фильтры не влияют" placement="bottom-end">
-        <IconButton className="export-button" aria-label="Выгрузить полный CSV" data-ui={`${page}-export`}
-          onClick={exportPolicy}><Download size={19} /></IconButton>
+        <Button className="export-button" data-ui={`${page}-export`} onClick={exportPolicy}
+          startIcon={<span className="export-icon" aria-hidden="true"><Download size={16} /></span>}>
+          Скачать полный CSV
+        </Button>
       </Tooltip>
       <span className="download-message" role="status">{downloadMessage}</span>
     </div>

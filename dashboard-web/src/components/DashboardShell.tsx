@@ -3,7 +3,7 @@ import IconButton from '@mui/material/IconButton';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
-import { Bell, FolderClosed, Landmark, Moon, Sun } from 'lucide-react';
+import { Bell, Landmark, Moon, Sun } from 'lucide-react';
 import { pageHref, pageIds, pages, type Page } from '../features/navigation';
 import type { ThemeMode } from '../state/workspace';
 
@@ -57,10 +57,7 @@ export function DashboardShell({ page, mode, onThemeChange, toolbar, children }:
       <Sidebar page={page} />
       <main className="dashboard-main" id="dashboard-main" tabIndex={-1}>
         <div className="workspace-heading">
-          <div className="min-w-0">
-            <p className="workspace-path flex items-center gap-2"><FolderClosed size={14} /> Аналитика / {pages[page].label}</p>
-            <h1>{pages[page].title}</h1>
-          </div>
+          <h1 className="min-w-0">{pages[page].title}</h1>
           {toolbar}
         </div>
         <div className="workspace-content" data-ui={`${page}-content`}>{children}</div>
