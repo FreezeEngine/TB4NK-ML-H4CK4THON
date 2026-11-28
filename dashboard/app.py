@@ -75,16 +75,16 @@ st.caption(
 tot_score = float(f_offers["V_mean"].sum())
 tot_delta = float(f_offers["delta_spend"].sum())
 tot_cb = float(f_offers["expected_cb"].sum())
+tot_direct_pnl = tot_score - 0.3 * tot_cb
 tot_bud = float(f_offers["C_bud"].sum())
-roi_bud = tot_score / tot_bud if tot_bud > 0 else 0.0
 covered_users = int(f_users[f_users["segment_id"].isin(f_offers["segment_id"].unique())]["user_id"].nunique())
 
 c1, c2, c3, c4, c5, c6 = st.columns(6)
-c1.metric("Ожидаемый Score (прибыль)", f"{tot_score:+,.0f} ₽")
-c2.metric("Прирост оборота ΔS", f"{tot_delta:+,.0f} ₽")
-c3.metric("Прогнозный кэшбэк", f"{tot_cb:,.0f} ₽")
-c4.metric("Расчётный бюджет", f"{tot_bud:,.0f} ₽", f"{100 * tot_bud / BUDGET_LIMIT:.1f}% лимита")
-c5.metric("ROI на 1 ₽ бюджета", f"{roi_bud:.2f} ₽")
+c1.metric("Прогнозный Score (70% КБ)", f"{tot_score:+,.0f} ₽")
+c2.metric("Прямой P&L банка (100% КБ)", f"{tot_direct_pnl:+,.0f} ₽")
+c3.metric("Расчётный бюджет (2024)", f"{tot_bud:,.0f} ₽", f"{100 * tot_bud / BUDGET_LIMIT:.1f}% лимита")
+c4.metric("Прирост оборота ΔS", f"{tot_delta:+,.0f} ₽")
+c5.metric("Прогноз выплат кэшбэка", f"{tot_cb:,.0f} ₽")
 c6.metric("Клиентов с акцией", f"{covered_users:,} / {len(f_users):,}")
 
 st.divider()
