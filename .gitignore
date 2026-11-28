@@ -7,6 +7,10 @@ __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
 
+# Frontend builds & deps
+dashboard-web/node_modules/
+dashboard-web/dist/
+
 # Secrets
 .env
 .env.*

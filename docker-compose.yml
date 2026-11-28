@@ -1,0 +1,13 @@
+services:
+  dashboard:
+    build:
+      context: ./dashboard-web
+      dockerfile: Dockerfile
+    container_name: cashback-dashboard-web
+    ports:
+      - "3000:80"
+    volumes:
+      # Live data mount: after re-running `python src/export_dashboard_json.py`,
+      # refresh the browser to see updated ML outputs without rebuilding the image.
+      - ./dashboard-web/public/data:/usr/share/nginx/html/data:ro
+    restart: unless-stopped
