@@ -3,13 +3,13 @@ FastAPI backend for dataset upload, schema validation, version history, and asyn
 
 Endpoints:
   - GET  /api/health
-  - POST /api/datasets/upload           (multipart upload + streaming validation -> new version)
-  - POST /api/retrain                   (enqueue retraining job into RabbitMQ)
-  - GET  /api/jobs                      (list all jobs)
-  - GET  /api/jobs/{job_id}             (live job status & progress)
-  - GET  /api/versions                  (dataset version history + active_version_id)
+  - POST /api/datasets/upload                  (multipart upload + streaming validation -> new version)
+  - POST /api/retrain                          (enqueue retraining job into RabbitMQ)
+  - GET  /api/jobs                             (list all jobs)
+  - GET  /api/jobs/{job_id}                    (live job status & progress)
+  - GET  /api/versions                         (dataset version history + active_version_id)
   - POST /api/versions/{version_id}/activate   (switch active dashboard version)
-  - GET  /api/versions/{version_id}/dashboard  (get version's dashboard_data.json)
+  - GET  /api/versions/{version_id}/dashboard  (stream version's dashboard_data.json)
   - GET  /api/versions/{version_id}/submission (download version's submission.csv)
 """
 
@@ -25,7 +25,7 @@ from typing import Literal
 import pika
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from backend.config import (
@@ -40,12 +40,14 @@ from backend.config import (
     VERSIONS_DIR,
 )
 from backend.storage import (
+    atomic_copy_file,
     create_job,
     create_version,
+    find_active_job,
     get_job,
     get_version,
     load_registry,
-    save_registry,
+    set_active_version,
     set_version_file_path,
     update_job,
 )
@@ -67,7 +69,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -78,8 +80,21 @@ class RetrainRequest(BaseModel):
     train_mode: Literal["fast", "full"] = "fast"
 
 
+def _safe_version_dir(version_id: str) -> tuple[dict, Path]:
+    """Validate that `version_id` exists in registry and cannot traverse outside VERSIONS_DIR."""
+    version = get_version(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail=f"Версия '{version_id}' не найдена.")
+    base = VERSIONS_DIR.resolve()
+    target = (VERSIONS_DIR / version_id).resolve()
+    if target.parent != base:
+        raise HTTPException(status_code=400, detail="Некорректный идентификатор версии.")
+    return version, target
+
+
 def _publish_retrain_task(payload: dict) -> None:
     params = pika.URLParameters(RABBITMQ_URL)
+    params.socket_timeout = 10
     conn = pika.BlockingConnection(params)
     try:
         ch = conn.channel()
@@ -127,6 +142,13 @@ async def upload_dataset_file(
             detail=f"Неизвестный file_type='{file_type}'. Допустимые: {sorted(ALLOWED_FILE_TYPES.keys())}",
         )
 
+    spec = ALLOWED_FILE_TYPES[file_type]
+    if mode == "append" and spec["format"] != "csv":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Режим 'append' поддерживается только для CSV-файлов (для '{file_type}' используйте 'replace').",
+        )
+
     reg = load_registry()
     parent_id = base_version_id or reg["active_version_id"]
     if get_version(parent_id) is None:
@@ -135,7 +157,6 @@ async def upload_dataset_file(
     # Stream uploaded file to a temporary path in 1 MB chunks (O(1) RAM even for multi-GB files)
     tmp_dir = STORAGE_DIR / "tmp_uploads"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    spec = ALLOWED_FILE_TYPES[file_type]
     tmp_path = tmp_dir / f"{uuid.uuid4().hex}_{spec['filename']}"
 
     try:
@@ -144,29 +165,30 @@ async def upload_dataset_file(
                 out_f.write(chunk)
 
         validation_info = validate_uploaded_file(file_type, tmp_path)
+
+        version_entry = create_version(
+            parent_version_id=parent_id,
+            file_type=file_type,
+            stored_rel_path="",
+            upload_mode=mode,
+            comment=comment,
+            validation_info=validation_info,
+        )
+        version_id = version_entry["version_id"]
+        final_raw_path = VERSIONS_DIR / version_id / "raw" / spec["filename"]
+        final_raw_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(tmp_path), str(final_raw_path))
+
+        rel_path = str(final_raw_path.relative_to(STORAGE_DIR)).replace("\\", "/")
+        version_entry = set_version_file_path(version_id, file_type, rel_path)
     except ValidationError as exc:
-        tmp_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
-        tmp_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Ошибка при сохранении файла: {exc}") from exc
-
-    # Create version entry and move validated file into version's raw directory
-    version_entry = create_version(
-        parent_version_id=parent_id,
-        file_type=file_type,
-        stored_rel_path="",  # updated immediately after knowing version_id
-        upload_mode=mode,
-        comment=comment,
-        validation_info=validation_info,
-    )
-    version_id = version_entry["version_id"]
-    final_raw_path = VERSIONS_DIR / version_id / "raw" / spec["filename"]
-    final_raw_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(tmp_path), str(final_raw_path))
-
-    rel_path = str(final_raw_path.relative_to(STORAGE_DIR)).replace("\\", "/")
-    version_entry = set_version_file_path(version_id, file_type, rel_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     return {
         "status": "uploaded",
@@ -180,6 +202,13 @@ def enqueue_retrain(req: RetrainRequest) -> dict:
     version = get_version(req.version_id)
     if version is None:
         raise HTTPException(status_code=404, detail=f"Версия '{req.version_id}' не найдена.")
+
+    active_job = find_active_job(req.version_id)
+    if active_job is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Для версии '{req.version_id}' уже выполняется задача '{active_job['job_id']}' ({active_job['status']}).",
+        )
 
     job = create_job(version_id=req.version_id, train_mode=req.train_mode)
     try:
@@ -223,41 +252,41 @@ def list_versions() -> dict:
 
 @app.post("/api/versions/{version_id}/activate")
 def activate_version(version_id: str) -> dict:
-    reg = load_registry()
-    version = next((v for v in reg["versions"] if v["version_id"] == version_id), None)
-    if version is None:
-        raise HTTPException(status_code=404, detail=f"Версия '{version_id}' не найдена.")
+    version, v_dir = _safe_version_dir(version_id)
     if version.get("status") != "ready":
         raise HTTPException(
             status_code=409,
             detail=f"Версия '{version_id}' имеет статус '{version.get('status')}'. Активировать можно только 'ready'.",
         )
 
-    v_json = VERSIONS_DIR / version_id / "dashboard_data.json"
+    v_json = v_dir / "dashboard_data.json"
     if not v_json.exists():
         raise HTTPException(status_code=404, detail=f"Файл dashboard_data.json для '{version_id}' не найден.")
 
-    DASHBOARD_PUBLIC_JSON.parent.mkdir(parents=True, exist_ok=True)
-    tmp = DASHBOARD_PUBLIC_JSON.with_suffix(".tmp")
-    shutil.copy2(v_json, tmp)
-    tmp.replace(DASHBOARD_PUBLIC_JSON)
+    atomic_copy_file(v_json, DASHBOARD_PUBLIC_JSON)
+    try:
+        updated_version = set_active_version(version_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    reg["active_version_id"] = version_id
-    save_registry(reg)
-    return {"status": "activated", "active_version_id": version_id, "version": version}
+    return {"status": "activated", "active_version_id": version_id, "version": updated_version}
 
 
 @app.get("/api/versions/{version_id}/dashboard")
 def get_version_dashboard(version_id: str):
-    v_json = VERSIONS_DIR / version_id / "dashboard_data.json"
+    _version, v_dir = _safe_version_dir(version_id)
+    v_json = v_dir / "dashboard_data.json"
     if not v_json.exists():
         raise HTTPException(status_code=404, detail=f"Данные дашборда для '{version_id}' не найдены.")
-    return JSONResponse(content=json.loads(v_json.read_text(encoding="utf-8")))
+    return FileResponse(path=v_json, media_type="application/json")
 
 
 @app.get("/api/versions/{version_id}/submission")
 def download_version_submission(version_id: str):
-    sub_path = VERSIONS_DIR / version_id / "submission.csv"
+    _version, v_dir = _safe_version_dir(version_id)
+    sub_path = v_dir / "submission.csv"
     if not sub_path.exists():
         raise HTTPException(status_code=404, detail=f"Файл submission.csv для '{version_id}' не найден.")
     return FileResponse(

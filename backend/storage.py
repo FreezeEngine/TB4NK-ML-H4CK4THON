@@ -31,44 +31,72 @@ def _utc_now() -> str:
 
 
 @contextlib.contextmanager
-def _registry_lock():
+def _registry_lock(timeout_sec: float = 15.0):
     """Cross-process + intra-process lock so backend-api and ml-worker never corrupt registry.json."""
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     with _THREAD_LOCK:
         f = _LOCK_FILE.open("a+b")
+        locked = False
         try:
             if os.name == "posix":
                 import fcntl
                 fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+                locked = True
             else:
                 import msvcrt
-                for _ in range(200):
+                # Ensure lock file has at least 1 byte for msvcrt.locking
+                f.seek(0, os.SEEK_END)
+                if f.tell() == 0:
+                    f.write(b"\0")
+                    f.flush()
+                deadline = time.monotonic() + timeout_sec
+                while True:
                     try:
                         f.seek(0)
                         msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked = True
                         break
-                    except OSError:
+                    except OSError as exc:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                f"Не удалось получить блокировку реестра за {timeout_sec:.0f}с."
+                            ) from exc
                         time.sleep(0.02)
             yield
         finally:
-            try:
-                if os.name == "posix":
-                    import fcntl
-                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-                else:
-                    import msvcrt
-                    f.seek(0)
-                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-            except OSError:
-                pass
+            if locked:
+                try:
+                    if os.name == "posix":
+                        import fcntl
+                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+                    else:
+                        import msvcrt
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
             f.close()
+
+
+def atomic_copy_file(src: Path, dst: Path) -> None:
+    """Atomically copy `src` to `dst` using a unique PID+UUID temp file."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    try:
+        shutil.copy2(src, tmp)
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _atomic_write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _read_registry_unlocked() -> dict:
@@ -177,7 +205,12 @@ def create_version(
 
         if upload_mode == "append" and prev_ov is not None:
             base_mode = prev_ov.get("base_mode", prev_ov.get("mode", "append"))
-            chain = list(prev_ov.get("chain", [{"version_id": prev_ov.get("version_id", parent_version_id), "path": prev_ov["path"]}]))
+            chain = list(
+                prev_ov.get(
+                    "chain",
+                    [{"version_id": prev_ov.get("version_id", parent_version_id), "path": prev_ov["path"]}],
+                )
+            )
             chain.append({"version_id": version_id, "path": stored_rel_path})
         elif upload_mode == "append":
             base_mode = "append"
@@ -237,6 +270,32 @@ def update_version(version_id: str, **fields) -> dict:
                 _atomic_write_json(REGISTRY_PATH, reg)
                 return v
         raise KeyError(f"Версия '{version_id}' не найдена.")
+
+
+def set_active_version(version_id: str) -> dict:
+    """Atomically validate & switch active_version_id under the cross-process registry lock."""
+    with _registry_lock():
+        reg = _read_registry_unlocked()
+        for v in reg["versions"]:
+            if v["version_id"] == version_id:
+                if v.get("status") != "ready":
+                    raise ValueError(
+                        f"Версия '{version_id}' имеет статус '{v.get('status')}'. "
+                        f"Активировать можно только 'ready'."
+                    )
+                reg["active_version_id"] = version_id
+                _atomic_write_json(REGISTRY_PATH, reg)
+                return v
+        raise KeyError(f"Версия '{version_id}' не найдена.")
+
+
+def find_active_job(version_id: str) -> dict | None:
+    """Return an already-queued or running job for `version_id` if one exists."""
+    reg = load_registry()
+    for j in reversed(reg["jobs"]):
+        if j["version_id"] == version_id and j["status"] in ("queued", "running"):
+            return j
+    return None
 
 
 def create_job(version_id: str, train_mode: str) -> dict:

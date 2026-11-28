@@ -3,11 +3,12 @@ Retraining orchestrator reusing the existing `src/` dataset builder & ML pipelin
 
 Two execution paths:
   1. Fast re-optimization (~2s): triggered when this version only updated `categories`
-     or `offer_rules` (and its parent version already has trained `q4_value_cost.parquet`).
+     or `offer_rules`, its parent version has trained `q4_value_cost.parquet`, and all
+     eligible categories / rates exist in the cached value-cost table.
      Recomputes V_mean / V_se / C_bud and re-solves exact MILP (`solve_segment_milp`)
      without retraining GBDT models.
   2. Full dataset rebuild + ML retraining: triggered when `users`, `cards`, `offers_log`,
-     or `transactions` changed.
+     or `transactions` changed (or when a newly enabled category requires fresh ML features).
      - Streams transactions into ClickHouse (if USE_CLICKHOUSE=true and reachable) and
        executes SQL monthly aggregation inside ClickHouse C++ engine so Python NEVER
        loads raw `transactions.csv` into Pandas RAM (supports 3M -> 30M -> 3B rows).
@@ -15,13 +16,14 @@ Two execution paths:
      - Rebuilds leak-free `final_data` via `src/build_dataset.py`.
      - Retrains `BaselineSpendModel` + uplift ensemble (`fast`: GLM+LGBM; `full`: 3-fold
        4-family `BaggedStackingUplift`) -> `segment_two_level_hybrid` -> `solve_segment_milp`.
-     - Exports `submission.csv`, `outputs/*`, and `dashboard_data.json` into the version
-       directory and activates the version for the dashboard.
+     - Exports `submission.csv`, `outputs/*`, and RFC-strict `dashboard_data.json` into the
+       version directory and activates the version for the dashboard.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sys
 import time
@@ -41,7 +43,7 @@ from backend.config import (
     USE_CLICKHOUSE,
     VERSIONS_DIR,
 )
-from backend.storage import get_version, update_job, update_version
+from backend.storage import atomic_copy_file, get_version, update_job, update_version
 from backend.validators import ALLOWED_FILE_TYPES
 
 # Ensure `src/` modules (`models`, `optimizer`, `segmentation`, `build_dataset`) are importable
@@ -50,11 +52,32 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 
+def _sanitize_json_obj(obj):
+    """Recursively replace NaN/Inf floats and numpy scalars so RFC 8259 JSON never breaks."""
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in obj]
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        val = float(obj)
+        return val if math.isfinite(val) else 0.0
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else 0.0
+    return obj
+
+
 def _resolve_parent_artifact_dirs(version: dict) -> tuple[Path, Path] | None:
     """Locate (final_data_dir, outputs_dir) of the parent version (or baseline)."""
     parent_id = version.get("parent_version_id")
     if not parent_id or parent_id == "v1_baseline":
-        if (BASE_OUTPUTS_DIR / "q4_value_cost.parquet").exists() and (BASE_FINAL_DATA_DIR / "dataset_metadata.json").exists():
+        if (
+            (BASE_OUTPUTS_DIR / "q4_value_cost.parquet").exists()
+            and (BASE_FINAL_DATA_DIR / "dataset_metadata.json").exists()
+        ):
             return BASE_FINAL_DATA_DIR, BASE_OUTPUTS_DIR
         return None
 
@@ -66,21 +89,36 @@ def _resolve_parent_artifact_dirs(version: dict) -> tuple[Path, Path] | None:
     return None
 
 
-def _is_fast_reopt_only(version: dict) -> bool:
-    """
-    Return True if this version only modified config/rule files (`categories`, `offer_rules`)
-    AND its parent version already has trained `q4_value_cost.parquet` artifacts.
-    """
-    updated = version.get("updated_files", [])
-    if not updated:
-        return _resolve_parent_artifact_dirs(version) is not None
-    if not all(ALLOWED_FILE_TYPES[ft]["fast_reopt_only"] for ft in updated):
-        return False
-    return _resolve_parent_artifact_dirs(version) is not None
-
-
 def _resolve_override_path(override_entry: dict) -> Path:
     return STORAGE_DIR / override_entry["path"]
+
+
+def _is_fast_reopt_only(version: dict) -> bool:
+    """
+    Return True if this version only modified config/rule files (`categories`, `offer_rules`),
+    its parent has cached `q4_value_cost.parquet`, AND no newly-enabled categories were added
+    outside the parent's cached category set.
+    """
+    updated = version.get("updated_files", [])
+    if updated and not all(ALLOWED_FILE_TYPES[ft]["fast_reopt_only"] for ft in updated):
+        return False
+
+    parent_dirs = _resolve_parent_artifact_dirs(version)
+    if parent_dirs is None:
+        return False
+
+    overrides = version.get("file_overrides", {})
+    if "categories" in overrides:
+        parent_data_dir, _ = parent_dirs
+        cats_base = pd.read_parquet(parent_data_dir / "categories_clean.parquet")
+        base_cat_ids = set(cats_base["category_id"].astype(int).tolist())
+        cats_new = pd.read_csv(_resolve_override_path(overrides["categories"]), sep=";")
+        new_elig_ids = set(cats_new[cats_new["eligible"] == 1]["category_id"].astype(int).tolist())
+        # If new eligible categories were introduced that don't exist in cached vc_base, do full retrain
+        if not new_elig_ids.issubset(base_cat_ids):
+            return False
+
+    return True
 
 
 def _build_dashboard_bundle(
@@ -88,14 +126,18 @@ def _build_dashboard_bundle(
     out_dir: Path,
     target_json_path: Path,
 ) -> dict:
-    """Build dashboard_data.json matching the exact contract of `src/export_dashboard_json.py`."""
+    """Build RFC-strict dashboard_data.json matching `src/export_dashboard_json.py`."""
     meta = json.loads((data_dir / "dataset_metadata.json").read_text(encoding="utf-8"))
     report = json.loads((out_dir / "metrics_report.json").read_text(encoding="utf-8"))
     seg_summary = pd.read_csv(out_dir / "segment_summary.csv", sep=";")
     seg_offers = pd.read_csv(out_dir / "segment_offers.csv", sep=";")
     seg_rates = pd.read_csv(out_dir / "segment_category_rates.csv", sep=";")
     cats = pd.read_parquet(data_dir / "categories_clean.parquet")
-    imp = pd.read_csv(out_dir / "uplift_feature_importance.csv")
+    imp_path = out_dir / "uplift_feature_importance.csv"
+    if imp_path.exists():
+        imp = pd.read_csv(imp_path)
+    else:
+        imp = pd.DataFrame(columns=["feature", "importance_gain"])
     users = pd.read_parquet(out_dir / "user_segments.parquet")
 
     user_points = users[
@@ -104,7 +146,7 @@ def _build_dashboard_bundle(
     user_points["income_k"] = (user_points["income_rub_year_imp"] / 1000.0).round(1)
     user_points["elast_pct"] = (user_points["pred_elast_2pct"] * 100.0).round(1)
 
-    bundle = {
+    raw_bundle = {
         "budget_limit_rub": float(meta["budget"]["quarterly_budget_025_rub"]),
         "lambda_client": float(meta["budget"]["lambda_client_value_weight"]),
         "n_total_users": int(meta["n_users"]),
@@ -122,18 +164,11 @@ def _build_dashboard_bundle(
             ["user_id", "segment_id", "age_at_window_end", "income_k", "is_salary_client", "elast_pct"]
         ].to_dict(orient="records"),
     }
+    bundle = _sanitize_json_obj(raw_bundle)
 
     target_json_path.parent.mkdir(parents=True, exist_ok=True)
-    target_json_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+    target_json_path.write_text(json.dumps(bundle, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     return bundle
-
-
-def _sync_public_dashboard_json(version_json_path: Path) -> None:
-    """Atomically publish the active version's dashboard_data.json for the web UI."""
-    DASHBOARD_PUBLIC_JSON.parent.mkdir(parents=True, exist_ok=True)
-    tmp = DASHBOARD_PUBLIC_JSON.with_suffix(".tmp")
-    shutil.copy2(version_json_path, tmp)
-    tmp.replace(DASHBOARD_PUBLIC_JSON)
 
 
 def _extract_version_metrics(milp_info: dict, lambda_client: float = 0.3) -> dict:
@@ -232,25 +267,7 @@ def _run_fast_reopt(
     vc_base = pd.read_parquet(parent_out_dir / "q4_value_cost.parquet")
     users_full_base = pd.read_parquet(parent_out_dir / "user_segments.parquet")
 
-    # Apply offer_rules.json override if present
-    rules_path = (
-        _resolve_override_path(overrides["offer_rules"])
-        if "offer_rules" in overrides
-        else BASE_RAW_DIR / "offer_rules.json"
-    )
-    rules = json.loads(rules_path.read_text(encoding="utf-8"))
-    lambda_client = float(rules["lambda_client_value_weight"])
-    cb_weight = 1.0 - lambda_client
-    max_cats = int(rules["max_categories_per_client_month"])
-    rate_grid = [int(r) for r in rules["rate_grid_pct"]]
-    monthly_s0 = float(meta["budget"]["monthly_organic_s0_rub"])
-    budget_limit = float(rules["budget_share_of_organic_spend"]) * 3.0 * monthly_s0
-
-    meta["budget"]["quarterly_budget_025_rub"] = round(budget_limit, 2)
-    meta["budget"]["lambda_client_value_weight"] = lambda_client
-    meta["budget"]["cashback_cost_weight"] = round(cb_weight, 4)
-
-    # Apply categories.csv override if present
+    # Apply categories.csv override first so budget_s0 reflects active eligible categories
     if "categories" in overrides:
         cats_new_raw = pd.read_csv(_resolve_override_path(overrides["categories"]), sep=";")
         cats_el = cats_new_raw[cats_new_raw["eligible"] == 1][
@@ -264,6 +281,38 @@ def _run_fast_reopt(
     else:
         cats_df = cats_base.copy()
 
+    # Recompute exact 2024 organic monthly base over remaining eligible categories if budget table exists
+    elig_cat_ids = set(cats_df["category_id"].astype(int).tolist())
+    s0_path = parent_data_dir / "budget_s0_2024.parquet"
+    if not s0_path.exists():
+        s0_path = BASE_FINAL_DATA_DIR / "budget_s0_2024.parquet"
+    if s0_path.exists():
+        s0_df = pd.read_parquet(s0_path)
+        s0_filtered = s0_df[s0_df["category_id"].isin(elig_cat_ids)]
+        monthly_s0 = float(s0_filtered["s0_2024"].sum())
+        s0_filtered.to_parquet(data_dir / "budget_s0_2024.parquet", index=False)
+    else:
+        monthly_s0 = float(meta["budget"]["monthly_organic_s0_rub"])
+
+    # Apply offer_rules.json override if present
+    rules_path = (
+        _resolve_override_path(overrides["offer_rules"])
+        if "offer_rules" in overrides
+        else BASE_RAW_DIR / "offer_rules.json"
+    )
+    rules = json.loads(rules_path.read_text(encoding="utf-8"))
+    lambda_client = float(rules["lambda_client_value_weight"])
+    cb_weight = 1.0 - lambda_client
+    max_cats = int(rules["max_categories_per_client_month"])
+    rate_grid = [int(r) for r in rules["rate_grid_pct"]]
+    budget_limit = float(rules["budget_share_of_organic_spend"]) * 3.0 * monthly_s0
+
+    meta["n_eligible_categories"] = int(len(cats_df))
+    meta["budget"]["monthly_organic_s0_rub"] = round(monthly_s0, 2)
+    meta["budget"]["quarterly_budget_025_rub"] = round(budget_limit, 2)
+    meta["budget"]["lambda_client_value_weight"] = lambda_client
+    meta["budget"]["cashback_cost_weight"] = round(cb_weight, 4)
+
     cats_df.to_parquet(data_dir / "categories_clean.parquet", index=False)
     (data_dir / "dataset_metadata.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -272,6 +321,11 @@ def _run_fast_reopt(
     progress_cb("Пересчёт экономики ставок (m_c, r_max, λ, бюджет)", 50)
     vc = vc_base.merge(cats_df[["category_id", "m_c", "r_max_pct"]], on="category_id", how="inner")
     vc = vc[(vc["rate_pct"] <= vc["r_max_pct"]) & (vc["rate_pct"].isin(rate_grid))].copy()
+    if len(vc) == 0:
+        raise ValueError(
+            "После применения новых правил/категорий не осталось доступных пар (категория, ставка). "
+            "Проверьте eligible, r_max_pct и rate_grid_pct."
+        )
 
     r_frac = vc["rate_pct"].to_numpy(dtype=np.float64) / 100.0
     m_c = vc["m_c"].to_numpy(dtype=np.float64)
@@ -287,7 +341,9 @@ def _run_fast_reopt(
     progress_cb("Запуск точного MILP-оптимизатора по сегментам", 75)
     robust_alpha = float(report.get("selected_hyperparams", {}).get("robust_alpha", 0.5))
     q4_user_segs = users_full_base[["user_id", "segment_id"]].copy()
-    q4_u_table = users_full_base.drop(columns=[c for c in ["segment_id", "segment_name"] if c in users_full_base.columns])
+    q4_u_table = users_full_base.drop(
+        columns=[c for c in ["segment_id", "segment_name"] if c in users_full_base.columns]
+    )
 
     q4_seg_offers, q4_sub_df, q4_milp_info = solve_segment_milp(
         vc, q4_user_segs, budget=budget_limit, max_cats=max_cats, robust_alpha=robust_alpha
@@ -306,17 +362,23 @@ def _run_fast_reopt(
     )
 
     imp_src = parent_out_dir / "uplift_feature_importance.csv"
+    if not imp_src.exists():
+        imp_src = BASE_OUTPUTS_DIR / "uplift_feature_importance.csv"
     if imp_src.exists():
         shutil.copy2(imp_src, out_dir / "uplift_feature_importance.csv")
+    else:
+        pd.DataFrame(columns=["feature", "importance_gain"]).to_csv(
+            out_dir / "uplift_feature_importance.csv", index=False
+        )
+
     report["q4_final_segment_milp"] = q4_milp_info
     report["retrain_mode"] = "fast_reopt"
     (out_dir / "metrics_report.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(_sanitize_json_obj(report), ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
     )
     shutil.copy2(out_dir / "metrics_report.json", v_dir / "metrics_report.json")
 
     _build_dashboard_bundle(data_dir, out_dir, v_dir / "dashboard_data.json")
-    _sync_public_dashboard_json(v_dir / "dashboard_data.json")
     return _extract_version_metrics(q4_milp_info, lambda_client=lambda_client)
 
 
@@ -382,6 +444,7 @@ def _fetch_clickhouse_preagg(
     if not USE_CLICKHOUSE:
         return None, {"clickhouse_used": False, "reason": "USE_CLICKHOUSE=false"}
 
+    client = None
     try:
         from backend import clickhouse_store as ch
 
@@ -391,12 +454,10 @@ def _fetch_clickhouse_preagg(
         overrides = version.get("file_overrides", {})
         tx_ov = overrides.get("transactions")
 
-        # Determine which version_tags form the effective transaction set
         version_tags: list[str] = []
         ingested_rows = 0
 
         if tx_ov is None:
-            # No transaction override -> use baseline
             if not ch.has_version_data(client, "v1_baseline"):
                 base_tx = BASE_RAW_DIR / "transactions.csv"
                 if base_tx.exists():
@@ -405,7 +466,9 @@ def _fetch_clickhouse_preagg(
             version_tags = ["v1_baseline"]
         else:
             base_mode = tx_ov.get("base_mode", tx_ov.get("mode", "replace"))
-            chain = tx_ov.get("chain") or [{"version_id": tx_ov.get("version_id", version["version_id"]), "path": tx_ov["path"]}]
+            chain = tx_ov.get("chain") or [
+                {"version_id": tx_ov.get("version_id", version["version_id"]), "path": tx_ov["path"]}
+            ]
 
             if base_mode == "append":
                 if not ch.has_version_data(client, "v1_baseline"):
@@ -432,6 +495,12 @@ def _fetch_clickhouse_preagg(
         }
     except Exception as exc:
         return None, {"clickhouse_used": False, "reason": str(exc)}
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
 
 
 class _FastTwoFamilyUplift:
@@ -479,123 +548,128 @@ def _run_full_pipeline_retrain(
     out_dir = v_dir / "outputs"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Try ClickHouse SQL aggregation first (O(1) RAM, avoids copying/reading raw transactions.csv)
-    preagg_tx, ch_info = _fetch_clickhouse_preagg(version, progress_cb)
-
-    progress_cb("Подготовка сырых таблиц новой версии", 32)
-    _materialize_effective_raw(version, eff_raw_dir, include_transactions=(preagg_tx is None))
-
-    progress_cb("Пересборка датасета (build_dataset.py)", 38)
-    orig_raw, orig_out = build_dataset.RAW_DIR, build_dataset.OUT_DIR
     try:
-        build_dataset.RAW_DIR = eff_raw_dir
-        build_dataset.OUT_DIR = data_dir
-        build_dataset.main(preaggregated_tx=preagg_tx)
-    finally:
-        build_dataset.RAW_DIR = orig_raw
-        build_dataset.OUT_DIR = orig_out
+        # 1. Try ClickHouse SQL aggregation first (O(1) RAM, avoids copying/reading raw transactions.csv)
+        preagg_tx, ch_info = _fetch_clickhouse_preagg(version, progress_cb)
 
-    meta = json.loads((data_dir / "dataset_metadata.json").read_text(encoding="utf-8"))
-    train_df = pd.read_parquet(data_dir / "train_dataset.parquet")
-    val_df = pd.read_parquet(data_dir / "val_dataset.parquet")
-    inf_df = pd.read_parquet(data_dir / "inference_q4_dataset.parquet")
-    cats_df = pd.read_parquet(data_dir / "categories_clean.parquet")
-    rules = json.loads((eff_raw_dir / "offer_rules.json").read_text(encoding="utf-8"))
+        progress_cb("Подготовка сырых таблиц новой версии", 32)
+        _materialize_effective_raw(version, eff_raw_dir, include_transactions=(preagg_tx is None))
 
-    budget_limit = float(meta["budget"]["quarterly_budget_025_rub"])
-    lambda_client = float(meta["budget"]["lambda_client_value_weight"])
-    max_cats = int(rules["max_categories_per_client_month"])
-    feat_cols, cat_cols = select_model_features(
-        meta["columns"]["feature_cols"], meta["columns"]["cat_feature_cols"]
-    )
-    full_25 = pd.concat([train_df, val_df], ignore_index=True)
+        progress_cb("Пересборка датасета (build_dataset.py)", 38)
+        orig_raw, orig_out = build_dataset.RAW_DIR, build_dataset.OUT_DIR
+        try:
+            build_dataset.RAW_DIR = eff_raw_dir
+            build_dataset.OUT_DIR = data_dir
+            build_dataset.main(preaggregated_tx=preagg_tx)
+        finally:
+            build_dataset.RAW_DIR = orig_raw
+            build_dataset.OUT_DIR = orig_out
 
-    progress_cb("Обучение модели базовых трат (LightGBM Tweedie)", 54)
-    base_val = BaselineSpendModel(seed=42).fit(train_df, feat_cols, cat_cols, val_df=val_df)
-    base_full = BaselineSpendModel(seed=42)
-    base_full.blend_w = base_val.blend_w
-    base_full.cal_scale = base_val.cal_scale
-    base_full.fit(full_25, feat_cols, cat_cols, val_df=None)
-    mu0_full_25 = base_full.predict(full_25)
-    mu0_q4 = base_full.predict(inf_df)
+        meta = json.loads((data_dir / "dataset_metadata.json").read_text(encoding="utf-8"))
+        train_df = pd.read_parquet(data_dir / "train_dataset.parquet")
+        val_df = pd.read_parquet(data_dir / "val_dataset.parquet")
+        inf_df = pd.read_parquet(data_dir / "inference_q4_dataset.parquet")
+        cats_df = pd.read_parquet(data_dir / "categories_clean.parquet")
+        rules = json.loads((eff_raw_dir / "offer_rules.json").read_text(encoding="utf-8"))
 
-    if train_mode == "full":
-        progress_cb("Обучение 4-семейного ансамбля Uplift (GLM+LGBM+XGB+CatBoost)", 68)
-        uplift_model = BaggedStackingUplift(n_folds=3, seed=42).fit(full_25, mu0_full_25, feat_cols, cat_cols)
-        stack_weights = uplift_model.meta_weights
-        lgb_imps = np.mean(
-            [m.model.booster_.feature_importance(importance_type="gain") for m in uplift_model.fold_models["lgbm"]],
-            axis=0,
+        budget_limit = float(meta["budget"]["quarterly_budget_025_rub"])
+        lambda_client = float(meta["budget"]["lambda_client_value_weight"])
+        max_cats = int(rules["max_categories_per_client_month"])
+        rate_grid = [int(r) for r in rules["rate_grid_pct"]]
+        feat_cols, cat_cols = select_model_features(
+            meta["columns"]["feature_cols"], meta["columns"]["cat_feature_cols"]
         )
-        imp_feat_names = uplift_model.fold_models["lgbm"][0].feat_cols
-    else:
-        progress_cb("Быстрое обучение Uplift (GLM + LightGBM)", 68)
-        uplift_model = _FastTwoFamilyUplift(seed=42).fit(full_25, mu0_full_25, feat_cols, cat_cols)
-        stack_weights = {"glm": 0.35, "lgbm": 0.65, "xgb": 0.0, "catboost": 0.0}
-        lgb_imps = uplift_model.lgbm.model.booster_.feature_importance(importance_type="gain")
-        imp_feat_names = uplift_model.lgbm.feat_cols
+        full_25 = pd.concat([train_df, val_df], ignore_index=True)
 
-    progress_cb("Гибридная сегментация и точная MILP-оптимизация бюджета", 84)
-    vc_q4 = build_value_cost_tables(
-        inf_df, mu0_q4, uplift_model, horizon_months=3, lambda_client=lambda_client, s0_col="s24_mean"
-    )
-    q4_user_meta = build_user_meta_snapshot(inf_df)
-    q4_u_table = build_behavioral_user_table(inf_df, q4_user_meta, vc_q4)
+        progress_cb("Обучение модели базовых трат (LightGBM Tweedie)", 54)
+        base_val = BaselineSpendModel(seed=42).fit(train_df, feat_cols, cat_cols, val_df=val_df)
+        base_full = BaselineSpendModel(seed=42)
+        base_full.blend_w = base_val.blend_w
+        base_full.cal_scale = base_val.cal_scale
+        base_full.fit(full_25, feat_cols, cat_cols, val_df=None)
+        mu0_full_25 = base_full.predict(full_25)
+        mu0_q4 = base_full.predict(inf_df)
 
-    robust_alpha = 0.5
-    q4_user_segs, q4_diag = segment_two_level_hybrid(
-        q4_u_table, vc_q4, budget=budget_limit, n_macro_active=6, robust_alpha=robust_alpha, seed=42
-    )
-    q4_seg_offers, q4_sub_df, q4_milp_info = solve_segment_milp(
-        vc_q4, q4_user_segs, budget=budget_limit, max_cats=max_cats, robust_alpha=robust_alpha
-    )
+        if train_mode == "full":
+            progress_cb("Обучение 4-семейного ансамбля Uplift (GLM+LGBM+XGB+CatBoost)", 68)
+            uplift_model = BaggedStackingUplift(n_folds=3, seed=42).fit(full_25, mu0_full_25, feat_cols, cat_cols)
+            stack_weights = uplift_model.meta_weights
+            lgb_imps = np.mean(
+                [m.model.booster_.feature_importance(importance_type="gain") for m in uplift_model.fold_models["lgbm"]],
+                axis=0,
+            )
+            imp_feat_names = uplift_model.fold_models["lgbm"][0].feat_cols
+        else:
+            progress_cb("Быстрое обучение Uplift (GLM + LightGBM)", 68)
+            uplift_model = _FastTwoFamilyUplift(seed=42).fit(full_25, mu0_full_25, feat_cols, cat_cols)
+            stack_weights = {"glm": 0.35, "lgbm": 0.65, "xgb": 0.0, "catboost": 0.0}
+            lgb_imps = uplift_model.lgbm.model.booster_.feature_importance(importance_type="gain")
+            imp_feat_names = uplift_model.lgbm.feat_cols
 
-    progress_cb("Экспорт submission.csv, отчёта и данных дашборда", 93)
-    _export_segment_outputs(
-        vc_q4=vc_q4,
-        q4_user_segs=q4_user_segs,
-        q4_u_table=q4_u_table,
-        q4_seg_offers=q4_seg_offers,
-        q4_sub_df=q4_sub_df,
-        cats_df=cats_df,
-        out_dir=out_dir,
-        sub_path=v_dir / "submission.csv",
-    )
+        progress_cb("Гибридная сегментация и точная MILP-оптимизация бюджета", 84)
+        vc_q4 = build_value_cost_tables(
+            inf_df, mu0_q4, uplift_model, horizon_months=3, lambda_client=lambda_client, s0_col="s24_mean"
+        )
+        vc_q4 = vc_q4[vc_q4["rate_pct"].isin(rate_grid)].reset_index(drop=True)
+        if len(vc_q4) == 0:
+            raise ValueError("Нет доступных пар (категория, ставка) для оптимизации.")
 
-    imp_df = pd.DataFrame({
-        "feature": imp_feat_names,
-        "importance_gain": lgb_imps,
-    }).sort_values("importance_gain", ascending=False).head(25)
-    imp_df.to_csv(out_dir / "uplift_feature_importance.csv", index=False)
+        q4_user_meta = build_user_meta_snapshot(inf_df)
+        q4_u_table = build_behavioral_user_table(inf_df, q4_user_meta, vc_q4)
 
-    base_report = {}
-    if (BASE_OUTPUTS_DIR / "metrics_report.json").exists():
-        base_report = json.loads((BASE_OUTPUTS_DIR / "metrics_report.json").read_text(encoding="utf-8"))
+        robust_alpha = 0.5
+        q4_user_segs, q4_diag = segment_two_level_hybrid(
+            q4_u_table, vc_q4, budget=budget_limit, n_macro_active=6, robust_alpha=robust_alpha, seed=42
+        )
+        q4_seg_offers, q4_sub_df, q4_milp_info = solve_segment_milp(
+            vc_q4, q4_user_segs, budget=budget_limit, max_cats=max_cats, robust_alpha=robust_alpha
+        )
 
-    report = {
-        "runtime_sec": round(time.time() - t0, 1),
-        "retrain_mode": train_mode,
-        "clickhouse": ch_info,
-        "stacking_full_weights": stack_weights,
-        "policy_val_comparison": base_report.get("policy_val_comparison", {}),
-        "segmentation_justification_k_sweep": base_report.get("segmentation_justification_k_sweep", []),
-        "selected_hyperparams": {
-            "n_macro_segments": 8,
-            "n_final_hybrid_segments": q4_diag["n_hybrid_segments"],
-            "robust_alpha": robust_alpha,
-        },
-        "q4_final_segment_milp": q4_milp_info,
-    }
-    (out_dir / "metrics_report.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    shutil.copy2(out_dir / "metrics_report.json", v_dir / "metrics_report.json")
+        progress_cb("Экспорт submission.csv, отчёта и данных дашборда", 93)
+        _export_segment_outputs(
+            vc_q4=vc_q4,
+            q4_user_segs=q4_user_segs,
+            q4_u_table=q4_u_table,
+            q4_seg_offers=q4_seg_offers,
+            q4_sub_df=q4_sub_df,
+            cats_df=cats_df,
+            out_dir=out_dir,
+            sub_path=v_dir / "submission.csv",
+        )
 
-    _build_dashboard_bundle(data_dir, out_dir, v_dir / "dashboard_data.json")
-    _sync_public_dashboard_json(v_dir / "dashboard_data.json")
+        imp_df = pd.DataFrame({
+            "feature": imp_feat_names,
+            "importance_gain": lgb_imps,
+        }).sort_values("importance_gain", ascending=False).head(25)
+        imp_df.to_csv(out_dir / "uplift_feature_importance.csv", index=False)
 
-    shutil.rmtree(eff_raw_dir, ignore_errors=True)
-    return _extract_version_metrics(q4_milp_info, lambda_client=lambda_client)
+        base_report = {}
+        if (BASE_OUTPUTS_DIR / "metrics_report.json").exists():
+            base_report = json.loads((BASE_OUTPUTS_DIR / "metrics_report.json").read_text(encoding="utf-8"))
+
+        report = {
+            "runtime_sec": round(time.time() - t0, 1),
+            "retrain_mode": train_mode,
+            "clickhouse": ch_info,
+            "stacking_full_weights": stack_weights,
+            "policy_val_comparison": base_report.get("policy_val_comparison", {}),
+            "segmentation_justification_k_sweep": base_report.get("segmentation_justification_k_sweep", []),
+            "selected_hyperparams": {
+                "n_macro_segments": 8,
+                "n_final_hybrid_segments": q4_diag["n_hybrid_segments"],
+                "robust_alpha": robust_alpha,
+            },
+            "q4_final_segment_milp": q4_milp_info,
+        }
+        (out_dir / "metrics_report.json").write_text(
+            json.dumps(_sanitize_json_obj(report), ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
+        )
+        shutil.copy2(out_dir / "metrics_report.json", v_dir / "metrics_report.json")
+
+        _build_dashboard_bundle(data_dir, out_dir, v_dir / "dashboard_data.json")
+        return _extract_version_metrics(q4_milp_info, lambda_client=lambda_client)
+    finally:
+        shutil.rmtree(eff_raw_dir, ignore_errors=True)
 
 
 def run_retrain_job(job_id: str, version_id: str, train_mode: str = "fast") -> dict:
@@ -622,6 +696,7 @@ def run_retrain_job(job_id: str, version_id: str, train_mode: str = "fast") -> d
             metrics = _run_full_pipeline_retrain(version, v_dir, train_mode=train_mode, progress_cb=_progress)
 
         update_version(version_id, status="ready", metrics=metrics)
+        atomic_copy_file(v_dir / "dashboard_data.json", DASHBOARD_PUBLIC_JSON)
         update_job(job_id, status="done", step="Готово", progress_pct=100, metrics=metrics)
         return metrics
     except Exception as exc:

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DashboardData } from '../types/dashboard';
 
 const requiredArrays = ['categories', 'segments', 'offers', 'rates', 'feature_importance', 'policy_val_comparison', 'k_sweep', 'users_compact'] as const;
@@ -20,7 +20,10 @@ export function useDashboard() {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch(`${import.meta.env.BASE_URL}data/dashboard_data.json`, { signal: controller.signal });
+        const response = await fetch(`${import.meta.env.BASE_URL}data/dashboard_data.json`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload: unknown = await response.json();
         if (!isDashboardData(payload)) throw new Error('Invalid dashboard data');
@@ -33,10 +36,10 @@ export function useDashboard() {
     return () => controller.abort();
   }, [attempt]);
 
-  function retry() {
+  const retry = useCallback(() => {
     setState({ status: 'loading' });
     setAttempt((current) => current + 1);
-  }
+  }, []);
 
   return { state, retry };
 }

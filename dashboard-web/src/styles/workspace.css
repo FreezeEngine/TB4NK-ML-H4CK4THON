@@ -98,13 +98,53 @@
   border: 0; border-radius: 999px; margin: 0; width: 44px; height: 36px; color: var(--text-secondary);
 }
 .theme-toggle .MuiToggleButton-root.Mui-selected { background: var(--bg-hover); color: var(--text-primary); }
-.dashboard-rail { position: sticky; top: 18px; align-self: start; grid-row: 2; }
+.dashboard-rail {
+  position: sticky; top: 18px; align-self: start; grid-row: 2;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  min-height: calc(100dvh - 110px); max-height: calc(100dvh - 36px);
+}
 .dashboard-nav { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0; }
+.rail-bottom { padding: 8px 0; }
 .dashboard-shell .rail-item, .portfolio-card .card-link {
   width: 50px; height: 50px; background: var(--bg-subtle); border: 1px solid var(--border-subtle); color: var(--text-primary);
 }
 .dashboard-shell .rail-item:hover, .portfolio-card .card-link:hover { background: var(--bg-hover); }
 .dashboard-shell .rail-item[aria-current='page'] { background: var(--accent-brand); border-color: var(--accent-brand); color: var(--accent-brand-ink); }
+.dashboard-shell .rail-dataset-btn { border-color: var(--border-strong); }
+
+.dataset-dialog-paper.MuiPaper-root {
+  background: var(--bg-surface); background-image: none; color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: 22px;
+}
+.dataset-dialog-title.MuiDialogTitle-root {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; font-family: var(--font-display);
+}
+.dataset-dialog-content.MuiDialogContent-root { display: grid; gap: 14px; padding-top: 8px; }
+.dataset-tabs { border-bottom: 1px solid var(--border-subtle); }
+.dataset-form { display: grid; gap: 14px; padding-top: 6px; }
+.dataset-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dataset-file-picker {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: 12px; background: var(--bg-subtle); border: 1px dashed var(--border-strong);
+}
+.dataset-file-name { font-size: 13px; color: var(--text-secondary); }
+.dataset-form-actions { display: flex; justify-content: flex-end; }
+.job-progress-box { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-subtle); }
+.job-progress-head { display: flex; justify-content: space-between; font-size: 13px; }
+.versions-list { display: grid; gap: 10px; max-height: 55dvh; overflow-y: auto; padding-top: 4px; }
+.version-card {
+  display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px;
+  background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+}
+.version-card.active { border-color: var(--accent-primary); }
+.version-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.version-title-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.version-comment { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.version-metrics { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; font-variant-numeric: tabular-nums; }
+.version-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .dataset-form-row { grid-template-columns: 1fr; }
+}
 .dashboard-main { min-width: 0; }
 .dashboard-main:focus { outline: none; }
 .skip-link { position: fixed; left: 10px; top: 10px; z-index: 1500; transform: translateY(-160%); background: var(--accent-brand); color: var(--accent-brand-ink); padding: 10px 14px; border-radius: 10px; }
